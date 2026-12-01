@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
+import { Helmet } from "react-helmet-async";
 import toast from "react-hot-toast";
 import { motion } from "framer-motion";
 import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
@@ -13,6 +14,14 @@ import { INR, formatArea, CATEGORY_LABEL } from "@/utils/format";
 import { fadeUp, fadeIn, stagger, viewportOnce } from "@/lib/animations";
 import { CONSULTANT } from "@/config/consultant";
 import { downloadBrochureForProperty, buildEmailUrl, buildWhatsAppUrl } from "@/utils/contactActions";
+import WhatsAppIcon from "@/components/WhatsAppIcon";
+import SendWhatsAppModal from "@/components/SendWhatsAppModal";
+import {
+  formatPropertyLocation,
+  getPropertyOgImageUrl,
+  getPublicPropertyUrl,
+  sharePropertyOnWhatsApp,
+} from "@/utils/whatsappShare";
 import { useWishlist } from "@/store/wishlistStore";
 
 // Fix default Leaflet marker icons broken by webpack
@@ -29,6 +38,7 @@ const PropertyDetail = () => {
   const [p, setP] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeImg, setActiveImg] = useState(0);
+  const [showSendWhatsAppModal, setShowSendWhatsAppModal] = useState(false);
 
   useEffect(() => {
     api
@@ -65,9 +75,39 @@ const PropertyDetail = () => {
   const loc = p.location || {};
   const hasMap = loc.lat && loc.lng;
   const isForSale = p.category !== "rental";
+  const canonicalUrl = getPublicPropertyUrl(p.id);
+  const ogImageUrl = getPropertyOgImageUrl(p);
+  const ogLocation = formatPropertyLocation(loc);
+  const ogTitle = `${p.title} | ${INR(p.price)} — Visit Sarva`;
+  const ogDescription = [
+    p.bedrooms ? `${p.bedrooms} BHK` : "",
+    formatArea(p.area) !== "—" ? formatArea(p.area) : "",
+    ogLocation,
+    p.description ? String(p.description).replace(/\s+/g, " ").trim().slice(0, 140) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ") || "Explore verified zero-brokerage properties on Visit Sarva.";
 
   return (
     <div className="min-h-screen bg-vs-bg">
+      <Helmet>
+        <title>{ogTitle}</title>
+        <meta name="description" content={ogDescription} />
+        <link rel="canonical" href={canonicalUrl} />
+        <meta property="og:site_name" content="Visit Sarva" />
+        <meta property="og:type" content="website" />
+        <meta property="og:title" content={ogTitle} />
+        <meta property="og:description" content={ogDescription} />
+        <meta property="og:url" content={canonicalUrl} />
+        <meta property="og:image" content={ogImageUrl} />
+        <meta property="og:image:secure_url" content={ogImageUrl} />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content={ogTitle} />
+        <meta name="twitter:description" content={ogDescription} />
+        <meta name="twitter:image" content={ogImageUrl} />
+      </Helmet>
       <Navbar />
 
       <motion.div
@@ -166,6 +206,28 @@ const PropertyDetail = () => {
               {p.price_negotiable && (
                 <span className="chip bg-vs-gold/10 border-vs-gold/30 text-vs-gold">Negotiable</span>
               )}
+            </div>
+
+            {/* WhatsApp Sharing Actions */}
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => sharePropertyOnWhatsApp(p, "detail")}
+                data-testid="property-detail-whatsapp-share"
+                className="inline-flex items-center justify-center gap-2 rounded-[var(--radius-md)] bg-[#25D366] hover:bg-[#1EB858] text-white text-sm font-medium px-5 py-2.5 shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md"
+              >
+                <WhatsAppIcon size={16} />
+                Share on WhatsApp
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSendWhatsAppModal(true)}
+                data-testid="send-to-my-whatsapp-btn"
+                className="inline-flex items-center justify-center gap-2 rounded-[var(--radius-md)] border border-emerald-600/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 text-sm font-medium px-5 py-2.5 shadow-xs transition-all duration-300 hover:-translate-y-0.5"
+              >
+                <WhatsAppIcon size={16} />
+                Send Details to My WhatsApp
+              </button>
             </div>
           </motion.div>
 
@@ -268,6 +330,13 @@ const PropertyDetail = () => {
           </div>
         </motion.aside>
       </motion.div>
+
+      {showSendWhatsAppModal && (
+        <SendWhatsAppModal
+          property={p}
+          onClose={() => setShowSendWhatsAppModal(false)}
+        />
+      )}
 
       <Footer />
     </div>

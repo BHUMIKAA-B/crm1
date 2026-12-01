@@ -223,6 +223,18 @@ def learning_security_events():
 def whatsapp_jobs():
     return get_db()["whatsapp_jobs"]
 
+
+def whatsapp_messages():
+    return get_db()["whatsapp_messages"]
+
+
+def whatsapp_share_events():
+    return get_db()["whatsapp_share_events"]
+
+
+def whatsapp_sessions():
+    return get_db()["whatsapp_sessions"]
+
 def chat_conversations():
     """Return the Mongo collection for chat conversations."""
     return get_db()["chat_conversations"]

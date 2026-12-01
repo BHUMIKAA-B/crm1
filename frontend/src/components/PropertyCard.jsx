@@ -4,6 +4,8 @@ import { Link } from "react-router-dom";
 import { MapPin, Bed, Maximize2, BadgeCheck, Heart, FileDown } from "lucide-react";
 import { INR, formatArea, CATEGORY_LABEL } from "@/utils/format";
 import BrochureModal from "@/components/BrochureModal";
+import WhatsAppIcon from "@/components/WhatsAppIcon";
+import { sharePropertyOnWhatsApp } from "@/utils/whatsappShare";
 import { useWishlist } from "@/store/wishlistStore";
 
 const fallbackImg =
@@ -110,6 +112,20 @@ const PropertyCard = ({ property, onSave, isSaved, showBrochure = true }) => {
               View Details
             </Link>
           </div>
+          <button
+            type="button"
+            data-testid={`property-whatsapp-share-${property.id}`}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              sharePropertyOnWhatsApp(property, "card");
+            }}
+            className="mt-2 w-full inline-flex items-center justify-center gap-2 rounded-[var(--radius-md)] border border-emerald-600/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-400 transition-all duration-300 hover:-translate-y-0.5 hover:bg-[#25D366] hover:text-white hover:border-[#25D366] hover:shadow-sm"
+            aria-label={`Share ${property.title} on WhatsApp`}
+          >
+            <WhatsAppIcon size={14} />
+            Share on WhatsApp
+          </button>
         </div>
       </div>
 

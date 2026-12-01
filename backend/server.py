@@ -15,7 +15,7 @@ for candidate in (str(ROOT_DIR), str(BACKEND_DIR)):
     sys.path.insert(0, candidate)
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from starlette.middleware.cors import CORSMiddleware
 
 import asyncio
@@ -84,8 +84,12 @@ from routers.blogs_router import router as blogs_router
 app = FastAPI(title="VisitSarva API")
 
 
-from fastapi.responses import RedirectResponse, JSONResponse, FileResponse
+from fastapi.responses import RedirectResponse, JSONResponse, FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
+import re
+import db as _db
+from routers.whatsapp_router import render_property_og_html
+from services.whatsapp_cloud import get_public_site_url
 
 def _find_build_dir() -> Path:
     candidates = [
@@ -202,10 +206,30 @@ log = logging.getLogger("visitsarva")
 if (BUILD_DIR / "static").exists():
     app.mount("/static", StaticFiles(directory=BUILD_DIR / "static"), name="static")
 
+_CRAWLER_UA_RE = re.compile(
+    r"(whatsapp|facebookexternalhit|facebot|twitterbot|linkedinbot|slackbot|telegrambot|discordbot|applebot|skypeuripreview|embedly)",
+    re.IGNORECASE,
+)
+
+
 @app.get("/{full_path:path}")
-async def serve_spa(full_path: str):
+async def serve_spa(full_path: str, request: Request):
     if full_path.startswith("api") or full_path.startswith("health") or full_path == "docs" or full_path == "openapi.json":
         return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+    # Serve dynamic Open Graph metadata to link-preview crawlers on /properties/{pid}
+    m = re.fullmatch(r"properties/([^/]+)", full_path.strip("/"))
+    if m:
+        ua = request.headers.get("user-agent", "")
+        if _CRAWLER_UA_RE.search(ua):
+            pid = m.group(1)
+            prop = await _db.properties().find_one({"id": pid, "status": "published"}, {"_id": 0})
+            base_url = str(request.base_url).rstrip("/") if request.base_url else get_public_site_url()
+            return HTMLResponse(
+                content=render_property_og_html(prop, pid, request_base_url=base_url),
+                status_code=200 if prop else 404,
+            )
+
     target_dir = _find_build_dir()
     if target_dir.exists():
         file_path = target_dir / full_path

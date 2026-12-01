@@ -18,6 +18,8 @@ import AdminSettings              from "./admin/AdminSettings";
 import AdminRejectedProperties    from "./admin/AdminRejectedProperties";
 import AdminBrochureDownloads     from "./admin/AdminBrochureDownloads";
 import AdminHomeLoanEnquiries     from "./admin/AdminHomeLoanEnquiries";
+import AdminWhatsAppActivity      from "./admin/AdminWhatsAppActivity";
+import WhatsAppIcon               from "@/components/WhatsAppIcon";
 import api from "@/api/client";
 import AdminBlogs from "@/pages/admin/AdminBlogs";
 
@@ -35,6 +37,7 @@ const NAV = [
   { id: "rejected",      label: "Rejected Properties", icon: XCircle },
   { type: "divider",     label: "OPERATIONS" },
   { id: "enquiries",     label: "Enquiries",           icon: MessageSquare },
+  { id: "whatsapp",      label: "WhatsApp Activity",   icon: WhatsAppIcon },
   { id: "brochures",     label: "Brochure Downloads",  icon: BookOpen },
   { id: "blogs",         label: "Blog Management",    icon: BookOpen },
   { id: "loan-enquiries", label: "Home Loan Enquiries", icon: Landmark,    badge: "loanNew" },
@@ -49,6 +52,7 @@ const TITLES = {
   properties: "Properties", sites: "Sites",            enquiries: "Enquiries",
   rejected: "Rejected Properties", brochures: "Brochure Downloads",
   "loan-enquiries": "Home Loan Enquiries",
+  whatsapp: "WhatsApp Activity",
   blogs: "Blog Management",
   notifications: "Notifications", reports: "Reports",  settings: "Settings",
 };
@@ -191,6 +195,7 @@ export default function AdminDashboard() {
             {section === "properties"    && <AdminProperties />}
             {section === "sites"         && <AdminProperties categoryFilter="plot" title="Sites" />}
             {section === "enquiries"       && <AdminEnquiries />}
+            {section === "whatsapp"        && <AdminWhatsAppActivity />}
             {section === "rejected"        && <AdminRejectedProperties onAction={refreshStats} />}
             {section === "brochures"       && <AdminBrochureDownloads />}
             {section === "blogs"           && <AdminBlogs />}

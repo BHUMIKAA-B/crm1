@@ -7,6 +7,17 @@
     { "source": "/health", "destination": "/api/index.py" },
     { "source": "/docs", "destination": "/api/index.py" },
     { "source": "/openapi.json", "destination": "/api/index.py" },
+    {
+      "source": "/properties/:id",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*([Ww]hats[Aa]pp|facebookexternalhit|Facebot|Twitterbot|[Ll]inked[Ii]n[Bb]ot|Slackbot|TelegramBot|Discordbot|Applebot|SkypeUriPreview|Embedly).*"
+        }
+      ],
+      "destination": "/api/whatsapp/property-preview/:id"
+    },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

@@ -207,3 +207,14 @@ class WhatsAppJob(BaseModel):
     created_at: str = Field(..., description="ISO timestamp when created")
     updated_at: str = Field(..., description="ISO timestamp when last updated")
     retry_count: int = Field(0, description="Number of retry attempts")
+
+
+class WhatsAppShareRequest(BaseModel):
+    property_id: str = Field(..., min_length=1, max_length=128)
+    source: Literal["card", "detail", "other"] = "detail"
+
+
+class WhatsAppSendDetailsRequest(BaseModel):
+    property_id: str = Field(..., min_length=1, max_length=128)
+    phone_number: str = Field(..., min_length=6, max_length=32)
+    consent: bool = False
