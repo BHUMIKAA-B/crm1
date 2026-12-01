@@ -16,7 +16,7 @@
           "value": ".*([Ww]hats[Aa]pp|facebookexternalhit|Facebot|Twitterbot|[Ll]inked[Ii]n[Bb]ot|Slackbot|TelegramBot|Discordbot|Applebot|SkypeUriPreview|Embedly).*"
         }
       ],
-      "destination": "/api/whatsapp/property-preview/:id"
+      "destination": "/api/index.py"
     },
     { "source": "/(.*)", "destination": "/index.html" }
   ]

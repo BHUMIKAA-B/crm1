@@ -225,6 +225,8 @@ async def serve_spa(full_path: str, request: Request):
             pid = m.group(1)
             prop = await _db.properties().find_one({"id": pid, "status": "published"}, {"_id": 0})
             base_url = str(request.base_url).rstrip("/") if request.base_url else get_public_site_url()
+            if request.headers.get("x-forwarded-proto") == "https" and base_url.startswith("http://"):
+                base_url = base_url.replace("http://", "https://", 1)
             return HTMLResponse(
                 content=render_property_og_html(prop, pid, request_base_url=base_url),
                 status_code=200 if prop else 404,
