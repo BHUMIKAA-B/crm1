@@ -215,7 +215,7 @@ def test_send_property_details_unconfigured_returns_503_with_fallback(monkeypatc
     assert data["sent"] is False
     assert data["status"] == "failed"
     assert data["code"] == "cloud_api_not_configured"
-    assert data["fallback_url"].startswith("https://wa.me/?text=")
+    assert data["fallback_url"].startswith("https://wa.me/919876543210?text=")
 
     # Verify status endpoint reflects failed accurately
     st = client.get(f"/api/whatsapp/message-status/{data['message_id']}")
@@ -306,7 +306,7 @@ def test_send_property_details_cloud_api_success_and_webhook_updates(monkeypatch
         "consent": True,
     })
     assert dup.status_code == 429
-    assert dup.json()["fallback_url"].startswith("https://wa.me/?text=")
+    assert dup.json()["fallback_url"].startswith("https://wa.me/919876543210?text=")
 
 
 def test_send_property_details_cloud_api_failure_handled(monkeypatch):
@@ -337,7 +337,7 @@ def test_send_property_details_cloud_api_failure_handled(monkeypatch):
     assert data["sent"] is False
     assert data["status"] == "failed"
     assert data["code"] == "invalid_recipient"
-    assert data["fallback_url"].startswith("https://wa.me/?text=")
+    assert data["fallback_url"].startswith("https://wa.me/919111122223?text=")
 
 
 def test_og_preview_and_image_proxy():

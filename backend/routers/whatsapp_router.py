@@ -147,7 +147,7 @@ async def send_property_details_whatsapp(payload: WhatsAppSendDetailsRequest):
         )
 
     message = build_property_whatsapp_message(prop)
-    fallback_url = build_wa_me_url(message)
+    fallback_url = build_wa_me_url(message, e164_phone)
     phone_h = hash_phone(e164_phone)
     masked = mask_phone(e164_phone)
 

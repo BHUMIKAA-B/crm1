@@ -66,6 +66,7 @@ export default function SendWhatsAppModal({ property, onClose }) {
 
     setLoading(true);
     try {
+      const recipientFallbackUrl = buildCustomerShareWhatsAppUrl(property, check.normalized);
       const { data } = await api.post("/whatsapp/send-property-details", {
         property_id: property.id,
         phone_number: check.normalized,
@@ -88,7 +89,7 @@ export default function SendWhatsAppModal({ property, onClose }) {
           message:
             data?.detail ||
             "WhatsApp Cloud API could not send automatically. Use the button below to open WhatsApp with the complete details pre-filled.",
-          fallbackUrl: data?.fallback_url || fallbackUrl,
+          fallbackUrl: data?.fallback_url || recipientFallbackUrl,
         });
       }
     } catch (err) {
@@ -106,7 +107,7 @@ export default function SendWhatsAppModal({ property, onClose }) {
           message:
             errData.detail ||
             "Automated WhatsApp delivery is currently unavailable. You can open WhatsApp directly with all property details pre-filled.",
-          fallbackUrl: errData.fallback_url || fallbackUrl,
+          fallbackUrl: errData.fallback_url || buildCustomerShareWhatsAppUrl(property, check.normalized),
         });
       }
     } finally {
