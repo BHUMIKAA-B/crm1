@@ -32,6 +32,10 @@ export default function PccDashboard() {
   const [now, setNow] = useState(new Date());
   const [dash, setDash] = useState(null);
   const [notifs, setNotifs] = useState({ items: [], alerts: {} });
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifPerm, setNotifPerm] = useState(
+    typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported"
+  );
 
   // Live digital clock
   useEffect(() => {
@@ -65,17 +69,35 @@ export default function PccDashboard() {
 
   const requestBrowserNotifications = async () => {
     if (!("Notification" in window)) {
-      toast.error("Browser notifications are not supported.");
+      setNotifPerm("unsupported");
+      toast.error("Browser notifications are not supported in this browser.");
+      return;
+    }
+    if (Notification.permission === "denied") {
+      setNotifPerm("denied");
       return;
     }
     const perm = await Notification.requestPermission();
+    setNotifPerm(perm);
     if (perm === "granted") {
       new Notification("Command Centre Alerts Enabled", {
         body: "You will receive reminders for due tasks and financial payments.",
       });
       toast.success("Browser notifications enabled");
-    } else {
-      toast.error("Notification permission denied");
+    }
+  };
+
+  const checkDueReminders = async () => {
+    try {
+      const { data } = await pccApi.post("/notifications/check-reminders");
+      loadDashboard();
+      toast.success(
+        data?.created > 0
+          ? `${data.created} new reminder(s) added`
+          : "Reminders are up to date"
+      );
+    } catch {
+      toast.error("Could not refresh reminders");
     }
   };
 
@@ -161,10 +183,11 @@ export default function PccDashboard() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 relative">
             <button
-              onClick={requestBrowserNotifications}
-              title="Enable Browser Alerts"
+              onClick={() => setNotifOpen((o) => !o)}
+              title="Notifications & Reminders"
+              data-testid="pcc-notif-bell"
               className={`relative p-2 rounded-xl border ${bgCard} hover:border-[#D4AF37] transition-colors`}
             >
               <Bell size={16} />
@@ -174,6 +197,69 @@ export default function PccDashboard() {
                 </span>
               )}
             </button>
+
+            {notifOpen && (
+              <div className={`absolute right-0 top-12 w-80 sm:w-96 rounded-2xl border shadow-2xl p-4 z-50 space-y-3 ${bgCard}`}>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-sm">Notifications &amp; Reminders</span>
+                  <button onClick={() => setNotifOpen(false)} className={textMuted}>
+                    <X size={15} />
+                  </button>
+                </div>
+
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex justify-between py-1 border-b border-inherit">
+                    <span className={textMuted}>Overdue Tasks</span>
+                    <span className="font-semibold text-[#D4AF37]">{notifs.alerts?.overdue_tasks || 0}</span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-inherit">
+                    <span className={textMuted}>Due Recurring Payments</span>
+                    <span className="font-semibold text-[#D4AF37]">{notifs.alerts?.due_recurring_payments || 0}</span>
+                  </div>
+                </div>
+
+                {notifs.items?.length > 0 && (
+                  <div className="max-h-40 overflow-y-auto space-y-1.5 text-xs">
+                    {notifs.items.slice(0, 5).map((n) => (
+                      <div key={n.id} className="p-2 rounded-lg border border-inherit">
+                        <div className="font-medium">{n.title}</div>
+                        <div className={`text-[10px] ${textMuted}`}>{n.date}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="pt-1 space-y-2">
+                  <button
+                    onClick={checkDueReminders}
+                    className="w-full rounded-xl bg-[#D4AF37] text-[#0A192F] font-semibold text-xs py-2"
+                  >
+                    Check Due Reminders
+                  </button>
+
+                  {notifPerm === "granted" && (
+                    <div className="text-[11px] text-emerald-400 text-center">
+                      Browser desktop alerts are active.
+                    </div>
+                  )}
+                  {notifPerm === "default" && (
+                    <button
+                      onClick={requestBrowserNotifications}
+                      className={`w-full rounded-xl border text-xs py-2 ${bgCard} hover:border-[#D4AF37]`}
+                    >
+                      Enable Browser Alerts
+                    </button>
+                  )}
+                  {notifPerm === "denied" && (
+                    <div className={`text-[11px] leading-relaxed p-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 ${textMuted}`}>
+                      Browser popups are currently blocked in your browser settings. To enable them, click the{" "}
+                      <strong className="text-[#D4AF37]">lock/site icon</strong> in the address bar →{" "}
+                      <strong className="text-[#D4AF37]">Permissions → Notifications → Allow</strong>. In-app reminders above remain active.
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
             <button
               onClick={() => setDarkMode((d) => !d)}
               title="Toggle Theme"
