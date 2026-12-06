@@ -5,6 +5,7 @@ import { Eye, EyeOff, Loader as Loader2, ArrowRight } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import api from "@/api/client";
+import pccApi, { PCC_TOKEN_KEY, PCC_USER_KEY } from "@/api/pccClient";
 import { useAuthStore } from "@/store/authStore";
 
 const Login = () => {
@@ -33,6 +34,21 @@ const Login = () => {
           : "/home");
       navigate(dest, { replace: true });
     } catch (err) {
+      if (err?.response?.status === 401) {
+        try {
+          const { data: pccData } = await pccApi.post("/auth/login", {
+            email: email.trim(),
+            password,
+          });
+          localStorage.setItem(PCC_TOKEN_KEY, pccData.access_token);
+          localStorage.setItem(PCC_USER_KEY, JSON.stringify(pccData.user || {}));
+          toast.success("Welcome to your Command Centre");
+          navigate("/personal-command-centre/dashboard", { replace: true });
+          return;
+        } catch {
+          // Fall through to standard error toast
+        }
+      }
       toast.error(err?.response?.data?.detail || "Login failed");
     } finally {
       setLoading(false);
