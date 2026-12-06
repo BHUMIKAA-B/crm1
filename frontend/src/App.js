@@ -76,6 +76,9 @@ import { WishlistProvider } from "@/store/wishlistStore";
 import BlogsPage from "@/pages/BlogsPage";
 import BlogArticlePage from "@/pages/BlogArticlePage";
 import WishlistPage from "@/pages/WishlistPage";
+import PccLogin from "@/pages/pcc/PccLogin";
+import PccDashboard from "@/pages/pcc/PccDashboard";
+import RequirePccAuth from "@/components/RequirePccAuth";
 
 
 function AnimatedRoutes() {
@@ -231,6 +234,19 @@ function AnimatedRoutes() {
 
         <Route path="/projects/:id" element={<ProjectDetail />} />
         <Route path="/chat" element={<ChatPage />} />
+
+        {/* Private Personal & Business Command Centre */}
+        <Route path="/personal-command-centre" element={<Navigate to="/personal-command-centre/dashboard" replace />} />
+        <Route path="/personal-command-centre/login" element={<PccLogin />} />
+        <Route
+          path="/personal-command-centre/dashboard"
+          element={
+            <RequirePccAuth>
+              <PccDashboard />
+            </RequirePccAuth>
+          }
+        />
+
         <Route path="*" element={<NotFound />} />
       </Routes>
     </div>

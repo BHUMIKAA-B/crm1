@@ -235,6 +235,76 @@ def whatsapp_share_events():
 def whatsapp_sessions():
     return get_db()["whatsapp_sessions"]
 
+
+# ── Personal & Business Command Centre (isolated collections) ────────────────
+
+def pcc_users():
+    return get_db()["pcc_users"]
+
+
+def pcc_tasks():
+    return get_db()["pcc_tasks"]
+
+
+def pcc_routines():
+    return get_db()["pcc_routines"]
+
+
+def pcc_routine_logs():
+    return get_db()["pcc_routine_logs"]
+
+
+def pcc_accounts():
+    return get_db()["pcc_accounts"]
+
+
+def pcc_transactions():
+    return get_db()["pcc_transactions"]
+
+
+def pcc_budgets():
+    return get_db()["pcc_budgets"]
+
+
+def pcc_recurring_payments():
+    return get_db()["pcc_recurring_payments"]
+
+
+def pcc_receivables_payables():
+    return get_db()["pcc_receivables_payables"]
+
+
+def pcc_business_activities():
+    return get_db()["pcc_business_activities"]
+
+
+def pcc_failure_logs():
+    return get_db()["pcc_failure_logs"]
+
+
+def pcc_founder_decisions():
+    return get_db()["pcc_founder_decisions"]
+
+
+def pcc_activity_tracker():
+    return get_db()["pcc_activity_tracker"]
+
+
+def pcc_goals():
+    return get_db()["pcc_goals"]
+
+
+def pcc_journals():
+    return get_db()["pcc_journals"]
+
+
+def pcc_notifications():
+    return get_db()["pcc_notifications"]
+
+
+def pcc_audit_logs():
+    return get_db()["pcc_audit_logs"]
+
 def chat_conversations():
     """Return the Mongo collection for chat conversations."""
     return get_db()["chat_conversations"]

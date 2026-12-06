@@ -79,6 +79,8 @@ except ModuleNotFoundError as exc:
     logging.getLogger("visitsarva").warning("Optional AI calling router is not installed")
 from routers.whatsapp_router import router as whatsapp_router  # WhatsApp inbound webhook
 from routers.blogs_router import router as blogs_router
+from routers.pcc_router import router as pcc_router
+from services.pcc_auth import ensure_pcc_owner
 
 
 app = FastAPI(title="VisitSarva API")
@@ -185,6 +187,9 @@ app.include_router(admin_reset_router)
 # WhatsApp inbound webhook
 app.include_router(whatsapp_router)
 
+# Private Personal & Business Command Centre
+app.include_router(pcc_router)
+
 
 
 
@@ -247,6 +252,7 @@ async def serve_spa(full_path: str, request: Request):
 async def on_start():
     try:
         await ensure_seed()
+        await ensure_pcc_owner()
         log.info("Seed complete.")
         # Start background task for processing WhatsApp jobs
         asyncio.create_task(process_pending_jobs())
