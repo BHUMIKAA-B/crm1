@@ -301,6 +301,8 @@ async def update_task(tid: str, body: dict, owner: dict = Depends(get_current_pc
         "due_date", "due_time", "reminder_at", "recurring", "status",
     }
     upd = {k: v for k, v in body.items() if k in allowed}
+    if "title" in upd and not str(upd["title"]).strip():
+        raise HTTPException(status_code=400, detail="Task title is required.")
     if not upd:
         raise HTTPException(status_code=400, detail="No valid fields provided.")
     upd["updated_at"] = now_iso()
@@ -315,6 +317,8 @@ async def delete_task(tid: str, owner: dict = Depends(get_current_pcc_owner)):
     res = await db.pcc_tasks().delete_one({"id": tid, "owner_id": owner["id"]})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Task not found.")
+    await db.pcc_notifications().delete_many({"owner_id": owner["id"], "ref_id": tid})
+    await _audit(owner["id"], "delete_task", "task", tid)
     return {"ok": True}
 
 
@@ -392,12 +396,29 @@ async def toggle_routine(rid: str, body: dict = None, owner: dict = Depends(get_
     return {"ok": True, "completed": new_completed, "streak": new_streak}
 
 
+@router.put("/routines/{rid}")
+async def update_routine(rid: str, body: dict, owner: dict = Depends(get_current_pcc_owner)):
+    allowed = ("title", "description", "category", "frequency", "target_time", "target_value", "reminder_at", "is_active")
+    upd = {k: v for k, v in body.items() if k in allowed}
+    if "title" in upd and not str(upd["title"]).strip():
+        raise HTTPException(status_code=400, detail="Routine title is required.")
+    if not upd:
+        raise HTTPException(status_code=400, detail="No valid fields provided.")
+    upd["updated_at"] = now_iso()
+    res = await db.pcc_routines().update_one({"id": rid, "owner_id": owner["id"]}, {"$set": upd})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Routine not found.")
+    await _audit(owner["id"], "update_routine", "routine", rid)
+    return await db.pcc_routines().find_one({"id": rid, "owner_id": owner["id"]}, {"_id": 0})
+
+
 @router.delete("/routines/{rid}")
 async def delete_routine(rid: str, owner: dict = Depends(get_current_pcc_owner)):
     res = await db.pcc_routines().delete_one({"id": rid, "owner_id": owner["id"]})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Routine not found.")
     await db.pcc_routine_logs().delete_many({"routine_id": rid, "owner_id": owner["id"]})
+    await _audit(owner["id"], "delete_routine", "routine", rid)
     return {"ok": True}
 
 
@@ -438,8 +459,40 @@ async def create_account(body: dict, owner: dict = Depends(get_current_pcc_owner
     return doc
 
 
+@router.put("/finance/accounts/{aid}")
+async def update_account(aid: str, body: dict, owner: dict = Depends(get_current_pcc_owner)):
+    allowed = ("name", "account_type", "institution", "balance", "scope")
+    upd = {k: v for k, v in body.items() if k in allowed}
+    if "scope" in upd and upd["scope"] not in ("personal", "business"):
+        raise HTTPException(status_code=400, detail="scope must be 'personal' or 'business'.")
+    if "name" in upd and not str(upd["name"]).strip():
+        raise HTTPException(status_code=400, detail="Account name is required.")
+    if "balance" in upd:
+        try:
+            upd["balance"] = float(upd["balance"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Invalid balance.")
+    if not upd:
+        raise HTTPException(status_code=400, detail="No valid fields provided.")
+    upd["updated_at"] = now_iso()
+    res = await db.pcc_accounts().update_one({"id": aid, "owner_id": owner["id"]}, {"$set": upd})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Account not found.")
+    await _audit(owner["id"], "update_account", "finance_account", aid)
+    return await db.pcc_accounts().find_one({"id": aid, "owner_id": owner["id"]}, {"_id": 0})
+
+
 @router.delete("/finance/accounts/{aid}")
 async def delete_account(aid: str, owner: dict = Depends(get_current_pcc_owner)):
+    linked = await db.pcc_transactions().count_documents({
+        "owner_id": owner["id"],
+        "$or": [{"account_id": aid}, {"to_account_id": aid}],
+    })
+    if linked:
+        raise HTTPException(
+            status_code=409,
+            detail="This account is used by transactions. Edit or remove the linked transactions before deleting the account.",
+        )
     res = await db.pcc_accounts().delete_one({"id": aid, "owner_id": owner["id"]})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Account not found.")
@@ -514,9 +567,98 @@ async def delete_transaction(tid: str, owner: dict = Depends(get_current_pcc_own
     tx = await db.pcc_transactions().find_one({"id": tid, "owner_id": owner["id"]})
     if not tx:
         raise HTTPException(status_code=404, detail="Transaction not found.")
+    amount = float(tx.get("amount") or 0)
+    tx_type = tx.get("type")
+    if tx.get("account_id"):
+        if tx_type == "income":
+            delta = -amount
+        elif tx_type == "expense":
+            delta = amount
+        else:
+            delta = amount
+        await db.pcc_accounts().update_one(
+            {"id": tx["account_id"], "owner_id": owner["id"]},
+            {"$inc": {"balance": delta}, "$set": {"updated_at": now_iso()}},
+        )
+    if tx_type == "transfer" and tx.get("to_account_id"):
+        await db.pcc_accounts().update_one(
+            {"id": tx["to_account_id"], "owner_id": owner["id"]},
+            {"$inc": {"balance": -amount}, "$set": {"updated_at": now_iso()}},
+        )
     await db.pcc_transactions().delete_one({"id": tid, "owner_id": owner["id"]})
     await _audit(owner["id"], "delete_transaction", "finance_transaction", tid, f"{tx.get('scope')}:{tx.get('amount')}")
     return {"ok": True}
+
+
+@router.put("/finance/transactions/{tid}")
+async def update_transaction(tid: str, body: dict, owner: dict = Depends(get_current_pcc_owner)):
+    old = await db.pcc_transactions().find_one({"id": tid, "owner_id": owner["id"]})
+    if not old:
+        raise HTTPException(status_code=404, detail="Transaction not found.")
+
+    allowed = ("scope", "type", "amount", "category", "account_id", "to_account_id", "date", "notes")
+    upd = {k: v for k, v in body.items() if k in allowed}
+    if not upd:
+        raise HTTPException(status_code=400, detail="No valid fields provided.")
+    scope = upd.get("scope", old.get("scope", "personal"))
+    tx_type = upd.get("type", old.get("type", "expense"))
+    if scope not in ("personal", "business"):
+        raise HTTPException(status_code=400, detail="scope must be 'personal' or 'business'.")
+    if tx_type not in ("income", "expense", "transfer"):
+        raise HTTPException(status_code=400, detail="type must be 'income', 'expense', or 'transfer'.")
+    if "amount" in upd:
+        try:
+            upd["amount"] = round(float(upd["amount"]), 2)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Invalid amount.")
+        if upd["amount"] <= 0:
+            raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
+    if "category" in upd:
+        upd["category"] = str(upd["category"]).strip() or "General"
+    if "notes" in upd:
+        upd["notes"] = str(upd["notes"]).strip()
+    upd["updated_at"] = now_iso()
+
+    # Reverse the old account effects, then apply the updated effects.
+    old_amount = float(old.get("amount") or 0)
+    old_type = old.get("type")
+    if old.get("account_id"):
+        if old_type == "income":
+            old_delta = -old_amount
+        elif old_type == "expense":
+            old_delta = old_amount
+        else:
+            old_delta = old_amount
+        await db.pcc_accounts().update_one(
+            {"id": old["account_id"], "owner_id": owner["id"]},
+            {"$inc": {"balance": old_delta}, "$set": {"updated_at": now_iso()}},
+        )
+    if old_type == "transfer" and old.get("to_account_id"):
+        await db.pcc_accounts().update_one(
+            {"id": old["to_account_id"], "owner_id": owner["id"]},
+            {"$inc": {"balance": -old_amount}, "$set": {"updated_at": now_iso()}},
+        )
+
+    merged = {**old, **upd}
+    merged.pop("_id", None)
+    await db.pcc_transactions().update_one(
+        {"id": tid, "owner_id": owner["id"]},
+        {"$set": upd},
+    )
+    new_amount = float(merged.get("amount") or 0)
+    if merged.get("account_id"):
+        delta = new_amount if tx_type == "income" else -new_amount
+        await db.pcc_accounts().update_one(
+            {"id": merged["account_id"], "owner_id": owner["id"]},
+            {"$inc": {"balance": delta}, "$set": {"updated_at": now_iso()}},
+        )
+    if tx_type == "transfer" and merged.get("to_account_id"):
+        await db.pcc_accounts().update_one(
+            {"id": merged["to_account_id"], "owner_id": owner["id"]},
+            {"$inc": {"balance": new_amount}, "$set": {"updated_at": now_iso()}},
+        )
+    await _audit(owner["id"], "update_transaction", "finance_transaction", tid, f"{scope}:{tx_type}:{new_amount}")
+    return await db.pcc_transactions().find_one({"id": tid, "owner_id": owner["id"]}, {"_id": 0})
 
 
 @router.get("/finance/budgets")
@@ -552,7 +694,29 @@ async def delete_budget(bid: str, owner: dict = Depends(get_current_pcc_owner)):
     res = await db.pcc_budgets().delete_one({"id": bid, "owner_id": owner["id"]})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Budget not found.")
+    await _audit(owner["id"], "delete_budget", "finance_budget", bid)
     return {"ok": True}
+
+
+@router.put("/finance/budgets/{bid}")
+async def update_budget(bid: str, body: dict, owner: dict = Depends(get_current_pcc_owner)):
+    allowed = ("scope", "category", "monthly_limit", "month")
+    upd = {k: v for k, v in body.items() if k in allowed}
+    if "scope" in upd and upd["scope"] not in ("personal", "business"):
+        raise HTTPException(status_code=400, detail="scope must be 'personal' or 'business'.")
+    if "monthly_limit" in upd:
+        try:
+            upd["monthly_limit"] = float(upd["monthly_limit"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Invalid monthly limit.")
+    if not upd:
+        raise HTTPException(status_code=400, detail="No valid fields provided.")
+    upd["updated_at"] = now_iso()
+    res = await db.pcc_budgets().update_one({"id": bid, "owner_id": owner["id"]}, {"$set": upd})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Budget not found.")
+    await _audit(owner["id"], "update_budget", "finance_budget", bid)
+    return await db.pcc_budgets().find_one({"id": bid, "owner_id": owner["id"]}, {"_id": 0})
 
 
 @router.get("/finance/recurring")
@@ -587,7 +751,33 @@ async def delete_recurring_payment(rid: str, owner: dict = Depends(get_current_p
     res = await db.pcc_recurring_payments().delete_one({"id": rid, "owner_id": owner["id"]})
     if res.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Recurring payment not found.")
+    await db.pcc_notifications().delete_many({"owner_id": owner["id"], "ref_id": rid})
+    await _audit(owner["id"], "delete_recurring", "finance_recurring", rid)
     return {"ok": True}
+
+
+@router.put("/finance/recurring/{rid}")
+async def update_recurring_payment(rid: str, body: dict, owner: dict = Depends(get_current_pcc_owner)):
+    allowed = ("scope", "title", "amount", "frequency", "next_due_date", "status")
+    upd = {k: v for k, v in body.items() if k in allowed}
+    if "scope" in upd and upd["scope"] not in ("personal", "business"):
+        raise HTTPException(status_code=400, detail="scope must be 'personal' or 'business'.")
+    if "amount" in upd:
+        try:
+            upd["amount"] = float(upd["amount"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Invalid amount.")
+        if upd["amount"] <= 0:
+            raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
+    if not upd:
+        raise HTTPException(status_code=400, detail="No valid fields provided.")
+    upd["updated_at"] = now_iso()
+    res = await db.pcc_recurring_payments().update_one({"id": rid, "owner_id": owner["id"]}, {"$set": upd})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Recurring payment not found.")
+    await db.pcc_notifications().delete_many({"owner_id": owner["id"], "ref_id": rid})
+    await _audit(owner["id"], "update_recurring", "finance_recurring", rid)
+    return await db.pcc_recurring_payments().find_one({"id": rid, "owner_id": owner["id"]}, {"_id": 0})
 
 
 @router.get("/finance/receivables-payables")
@@ -620,10 +810,35 @@ async def create_receivable_payable(body: dict, owner: dict = Depends(get_curren
 
 @router.put("/finance/receivables-payables/{rpid}")
 async def update_receivable_payable(rpid: str, body: dict, owner: dict = Depends(get_current_pcc_owner)):
-    upd = {k: v for k, v in body.items() if k in ("status", "amount", "due_date", "notes")}
+    allowed = ("scope", "kind", "party_name", "status", "amount", "due_date", "notes")
+    upd = {k: v for k, v in body.items() if k in allowed}
+    if "scope" in upd and upd["scope"] not in ("personal", "business"):
+        raise HTTPException(status_code=400, detail="scope must be 'personal' or 'business'.")
+    if "kind" in upd and upd["kind"] not in ("receivable", "payable"):
+        raise HTTPException(status_code=400, detail="kind must be 'receivable' or 'payable'.")
+    if "amount" in upd:
+        try:
+            upd["amount"] = float(upd["amount"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Invalid amount.")
+        if upd["amount"] <= 0:
+            raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
+    if not upd:
+        raise HTTPException(status_code=400, detail="No valid fields provided.")
+    upd["updated_at"] = now_iso()
     res = await db.pcc_receivables_payables().update_one({"id": rpid, "owner_id": owner["id"]}, {"$set": upd})
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Record not found.")
+    await _audit(owner["id"], "update_rp", "finance_rp", rpid)
+    return await db.pcc_receivables_payables().find_one({"id": rpid, "owner_id": owner["id"]}, {"_id": 0})
+
+
+@router.delete("/finance/receivables-payables/{rpid}")
+async def delete_receivable_payable(rpid: str, owner: dict = Depends(get_current_pcc_owner)):
+    res = await db.pcc_receivables_payables().delete_one({"id": rpid, "owner_id": owner["id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Record not found.")
+    await _audit(owner["id"], "delete_rp", "finance_rp", rpid)
     return {"ok": True}
 
 
@@ -739,7 +954,13 @@ async def create_business_activity(body: dict, owner: dict = Depends(get_current
 
 @router.put("/business/activities/{aid}")
 async def update_business_activity(aid: str, body: dict, owner: dict = Depends(get_current_pcc_owner)):
-    upd = {k: v for k, v in body.items() if k in ("status", "outcome", "notes", "scheduled_at")}
+    allowed = ("activity_type", "title", "client_name", "location", "status", "outcome", "notes", "scheduled_at")
+    upd = {k: v for k, v in body.items() if k in allowed}
+    if "title" in upd and not str(upd["title"]).strip():
+        raise HTTPException(status_code=400, detail="Activity title is required.")
+    if not upd:
+        raise HTTPException(status_code=400, detail="No valid fields provided.")
+    upd["updated_at"] = now_iso()
     res = await db.pcc_business_activities().update_one({"id": aid, "owner_id": owner["id"]}, {"$set": upd})
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Activity not found.")
@@ -777,6 +998,27 @@ async def create_failure(body: dict, owner: dict = Depends(get_current_pcc_owner
     return doc
 
 
+@router.put("/business/failures/{fid}")
+async def update_failure(fid: str, body: dict, owner: dict = Depends(get_current_pcc_owner)):
+    allowed = ("title", "what_happened", "root_cause", "lesson_learned", "action_item", "date")
+    upd = {k: v for k, v in body.items() if k in allowed}
+    if not upd:
+        raise HTTPException(status_code=400, detail="No valid fields provided.")
+    upd["updated_at"] = now_iso()
+    res = await db.pcc_failure_logs().update_one({"id": fid, "owner_id": owner["id"]}, {"$set": upd})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Failure log not found.")
+    return await db.pcc_failure_logs().find_one({"id": fid, "owner_id": owner["id"]}, {"_id": 0})
+
+
+@router.delete("/business/failures/{fid}")
+async def delete_failure(fid: str, owner: dict = Depends(get_current_pcc_owner)):
+    res = await db.pcc_failure_logs().delete_one({"id": fid, "owner_id": owner["id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Failure log not found.")
+    return {"ok": True}
+
+
 @router.get("/business/decisions")
 async def list_decisions(owner: dict = Depends(get_current_pcc_owner)):
     return await db.pcc_founder_decisions().find({"owner_id": owner["id"]}, {"_id": 0}).sort("created_at", -1).to_list(300)
@@ -798,6 +1040,29 @@ async def create_decision(body: dict, owner: dict = Depends(get_current_pcc_owne
     await db.pcc_founder_decisions().insert_one(doc)
     doc.pop("_id", None)
     return doc
+
+
+@router.put("/business/decisions/{did}")
+async def update_decision(did: str, body: dict, owner: dict = Depends(get_current_pcc_owner)):
+    allowed = ("title", "context", "decision", "expected_outcome", "review_date", "status")
+    upd = {k: v for k, v in body.items() if k in allowed}
+    if "title" in upd and not str(upd["title"]).strip():
+        raise HTTPException(status_code=400, detail="Decision title is required.")
+    if not upd:
+        raise HTTPException(status_code=400, detail="No valid fields provided.")
+    upd["updated_at"] = now_iso()
+    res = await db.pcc_founder_decisions().update_one({"id": did, "owner_id": owner["id"]}, {"$set": upd})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Decision not found.")
+    return await db.pcc_founder_decisions().find_one({"id": did, "owner_id": owner["id"]}, {"_id": 0})
+
+
+@router.delete("/business/decisions/{did}")
+async def delete_decision(did: str, owner: dict = Depends(get_current_pcc_owner)):
+    res = await db.pcc_founder_decisions().delete_one({"id": did, "owner_id": owner["id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Decision not found.")
+    return {"ok": True}
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -824,6 +1089,32 @@ async def create_activity_tracker(body: dict, owner: dict = Depends(get_current_
     await db.pcc_activity_tracker().insert_one(doc)
     doc.pop("_id", None)
     return doc
+
+
+@router.put("/activity-tracker/{aid}")
+async def update_activity_tracker(aid: str, body: dict, owner: dict = Depends(get_current_pcc_owner)):
+    allowed = ("title", "category", "duration_minutes", "date", "notes")
+    upd = {k: v for k, v in body.items() if k in allowed}
+    if "duration_minutes" in upd:
+        try:
+            upd["duration_minutes"] = int(upd["duration_minutes"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Invalid duration.")
+    if not upd:
+        raise HTTPException(status_code=400, detail="No valid fields provided.")
+    upd["updated_at"] = now_iso()
+    res = await db.pcc_activity_tracker().update_one({"id": aid, "owner_id": owner["id"]}, {"$set": upd})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Activity record not found.")
+    return await db.pcc_activity_tracker().find_one({"id": aid, "owner_id": owner["id"]}, {"_id": 0})
+
+
+@router.delete("/activity-tracker/{aid}")
+async def delete_activity_tracker(aid: str, owner: dict = Depends(get_current_pcc_owner)):
+    res = await db.pcc_activity_tracker().delete_one({"id": aid, "owner_id": owner["id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Activity record not found.")
+    return {"ok": True}
 
 
 @router.get("/goals")
@@ -853,7 +1144,19 @@ async def create_goal(body: dict, owner: dict = Depends(get_current_pcc_owner)):
 
 @router.put("/goals/{gid}")
 async def update_goal(gid: str, body: dict, owner: dict = Depends(get_current_pcc_owner)):
-    upd = {k: v for k, v in body.items() if k in ("current_value", "status", "milestones", "title")}
+    allowed = ("goal_type", "title", "description", "target_value", "current_value", "unit", "deadline", "priority", "status", "milestones")
+    upd = {k: v for k, v in body.items() if k in allowed}
+    if "title" in upd and not str(upd["title"]).strip():
+        raise HTTPException(status_code=400, detail="Goal title is required.")
+    for field in ("target_value", "current_value"):
+        if field in upd:
+            try:
+                upd[field] = float(upd[field])
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail=f"Invalid {field}.")
+    if not upd:
+        raise HTTPException(status_code=400, detail="No valid fields provided.")
+    upd["updated_at"] = now_iso()
     res = await db.pcc_goals().update_one({"id": gid, "owner_id": owner["id"]}, {"$set": upd})
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Goal not found.")
@@ -890,6 +1193,33 @@ async def create_journal(body: dict, owner: dict = Depends(get_current_pcc_owner
     await db.pcc_journals().insert_one(doc)
     doc.pop("_id", None)
     return doc
+
+
+@router.put("/journals/{jid}")
+async def update_journal(jid: str, body: dict, owner: dict = Depends(get_current_pcc_owner)):
+    allowed = ("date", "completed_summary", "missed_summary", "lessons_learned", "tomorrow_priorities", "mood", "energy_score")
+    upd = {k: v for k, v in body.items() if k in allowed}
+    if "energy_score" in upd:
+        try:
+            upd["energy_score"] = int(upd["energy_score"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Invalid energy score.")
+    if not upd:
+        raise HTTPException(status_code=400, detail="No valid fields provided.")
+    upd["updated_at"] = now_iso()
+    res = await db.pcc_journals().update_one({"id": jid, "owner_id": owner["id"]}, {"$set": upd})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Journal entry not found.")
+    return await db.pcc_journals().find_one({"id": jid, "owner_id": owner["id"]}, {"_id": 0})
+
+
+@router.delete("/journals/{jid}")
+async def delete_journal(jid: str, owner: dict = Depends(get_current_pcc_owner)):
+    res = await db.pcc_journals().delete_one({"id": jid, "owner_id": owner["id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Journal entry not found.")
+    await _audit(owner["id"], "delete_journal", "journal", jid)
+    return {"ok": True}
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -972,6 +1302,14 @@ async def check_and_generate_reminders(owner: dict = Depends(get_current_pcc_own
             })
             created += 1
     return {"ok": True, "created": created}
+
+
+@router.delete("/notifications/{nid}")
+async def delete_notification(nid: str, owner: dict = Depends(get_current_pcc_owner)):
+    res = await db.pcc_notifications().delete_one({"id": nid, "owner_id": owner["id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    return {"ok": True}
 
 
 @router.get("/settings")

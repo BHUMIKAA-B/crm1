@@ -4,7 +4,7 @@ import {
   LayoutDashboard, CheckSquare, Repeat, Wallet, Briefcase,
   Activity, Target, BookOpen, BarChart3, Settings, LogOut,
   Bell, Sun, Moon, Menu, X, Plus, Trash2, Download,
-  CheckCircle2, Clock, AlertTriangle, TrendingUp, ShieldCheck,
+  CheckCircle2, Clock, AlertTriangle, TrendingUp, ShieldCheck, Pencil,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import pccApi, { PCC_TOKEN_KEY, PCC_USER_KEY } from "@/api/pccClient";
@@ -382,6 +382,7 @@ function OverviewSection({ dash, onNavigate, bgCard, textMuted }) {
 function TasksSection({ bgCard, bgInput, textMuted, onChanged }) {
   const [tasks, setTasks] = useState([]);
   const [form, setForm] = useState({ title: "", priority: "medium", category: "personal", due_date: "", recurring: "none" });
+  const [editing, setEditing] = useState(null);
 
   const load = () => pccApi.get("/tasks").then(({ data }) => setTasks(data || []));
   useEffect(() => { load(); }, []);
@@ -404,9 +405,28 @@ function TasksSection({ bgCard, bgInput, textMuted, onChanged }) {
   };
 
   const remove = async (id) => {
+    if (!window.confirm("Delete this task? This action cannot be undone.")) return;
+    try {
     await pccApi.delete(`/tasks/${id}`);
     load();
     onChanged();
+      toast.success("Task deleted");
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Could not delete task");
+    }
+  };
+
+  const saveEdit = async (e) => {
+    e.preventDefault();
+    try {
+      await pccApi.put(`/tasks/${editing.id}`, editing);
+      setEditing(null);
+      toast.success("Task updated");
+      load();
+      onChanged();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Could not update task");
+    }
   };
 
   return (
@@ -427,7 +447,24 @@ function TasksSection({ bgCard, bgInput, textMuted, onChanged }) {
       <div className={`rounded-2xl border divide-y divide-inherit ${bgCard}`}>
         {tasks.length === 0 && <div className={`p-6 text-sm ${textMuted}`}>No tasks yet.</div>}
         {tasks.map((t) => (
-          <div key={t.id} className="p-4 flex items-center justify-between gap-3">
+          <div key={t.id} className="p-4">
+            {editing?.id === t.id ? (
+              <form onSubmit={saveEdit} className="grid sm:grid-cols-6 gap-2">
+                <input className={`rounded-xl border px-3 py-2 text-sm sm:col-span-2 ${bgInput}`} value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} required />
+                <select className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={editing.priority} onChange={(e) => setEditing({ ...editing, priority: e.target.value })}>
+                  {["low", "medium", "high", "urgent"].map((p) => <option key={p} value={p}>{p}</option>)}
+                </select>
+                <select className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={editing.status} onChange={(e) => setEditing({ ...editing, status: e.target.value })}>
+                  {["pending", "in_progress", "completed"].map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+                <input type="date" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={editing.due_date || ""} onChange={(e) => setEditing({ ...editing, due_date: e.target.value })} />
+                <div className="flex gap-2">
+                  <button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs font-semibold px-3">Save</button>
+                  <button type="button" onClick={() => setEditing(null)} className={`rounded-xl border px-3 text-xs ${bgCard}`}>Cancel</button>
+                </div>
+              </form>
+            ) : (
+          <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <input type="checkbox" checked={t.status === "completed"} onChange={() => toggle(t)} className="h-4 w-4 accent-[#D4AF37]" />
               <div>
@@ -435,7 +472,12 @@ function TasksSection({ bgCard, bgInput, textMuted, onChanged }) {
                 <div className={`text-xs ${textMuted}`}>{t.category} · {t.priority} · Due {t.due_date || "—"}</div>
               </div>
             </div>
-            <button onClick={() => remove(t.id)} className="text-red-400 hover:text-red-300 p-1"><Trash2 size={15} /></button>
+            <div className="flex items-center gap-1">
+              <button onClick={() => setEditing({ ...t })} title="Edit task" className="text-[#D4AF37] p-1"><Pencil size={15} /></button>
+              <button onClick={() => remove(t.id)} title="Delete task" className="text-red-400 hover:text-red-300 p-1"><Trash2 size={15} /></button>
+            </div>
+          </div>
+            )}
           </div>
         ))}
       </div>
@@ -449,6 +491,7 @@ function RoutineSection({ bgCard, bgInput, textMuted, onChanged }) {
   const [items, setItems] = useState([]);
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("habit");
+  const [editing, setEditing] = useState(null);
 
   const load = () => pccApi.get("/routines").then(({ data }) => setItems(data || []));
   useEffect(() => { load(); }, []);
@@ -466,6 +509,31 @@ function RoutineSection({ bgCard, bgInput, textMuted, onChanged }) {
     await pccApi.post(`/routines/${id}/toggle`, {});
     load();
     onChanged();
+  };
+
+  const saveEdit = async (e) => {
+    e.preventDefault();
+    try {
+      await pccApi.put(`/routines/${editing.id}`, editing);
+      setEditing(null);
+      toast.success("Routine updated");
+      load();
+      onChanged();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Could not update routine");
+    }
+  };
+
+  const remove = async (id) => {
+    if (!window.confirm("Delete this routine and its completed records?")) return;
+    try {
+      await pccApi.delete(`/routines/${id}`);
+      toast.success("Routine deleted");
+      load();
+      onChanged();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Could not delete routine");
+    }
   };
 
   const completed = items.filter((i) => i.completed_today).length;
@@ -488,7 +556,21 @@ function RoutineSection({ bgCard, bgInput, textMuted, onChanged }) {
       </form>
       <div className={`rounded-2xl border divide-y divide-inherit ${bgCard}`}>
         {items.map((r) => (
-          <div key={r.id} className="p-4 flex items-center justify-between">
+          <div key={r.id} className="p-4">
+            {editing?.id === r.id ? (
+              <form onSubmit={saveEdit} className="grid sm:grid-cols-5 gap-2">
+                <input className={`rounded-xl border px-3 py-2 text-sm sm:col-span-2 ${bgInput}`} value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} required />
+                <select className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={editing.category} onChange={(e) => setEditing({ ...editing, category: e.target.value })}>
+                  <option value="habit">Habit</option><option value="fitness">Fitness</option><option value="daily">Daily Routine</option>
+                </select>
+                <input type="time" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={editing.target_time || ""} onChange={(e) => setEditing({ ...editing, target_time: e.target.value })} />
+                <div className="flex gap-2">
+                  <button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs font-semibold px-3">Save</button>
+                  <button type="button" onClick={() => setEditing(null)} className={`rounded-xl border px-3 text-xs ${bgCard}`}>Cancel</button>
+                </div>
+              </form>
+            ) : (
+          <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <input type="checkbox" checked={!!r.completed_today} onChange={() => toggle(r.id)} className="h-4 w-4 accent-[#D4AF37]" />
               <div>
@@ -496,6 +578,12 @@ function RoutineSection({ bgCard, bgInput, textMuted, onChanged }) {
                 <div className={`text-xs ${textMuted}`}>{r.category} · Streak: {r.streak || 0} days</div>
               </div>
             </div>
+            <div className="flex gap-1">
+              <button onClick={() => setEditing({ ...r })} title="Edit routine" className="text-[#D4AF37] p-1"><Pencil size={15} /></button>
+              <button onClick={() => remove(r.id)} title="Delete routine" className="text-red-400 p-1"><Trash2 size={15} /></button>
+            </div>
+          </div>
+            )}
           </div>
         ))}
       </div>
@@ -510,6 +598,7 @@ function FinanceSection({ bgCard, bgInput, textMuted, onChanged }) {
   const [summary, setSummary] = useState(null);
   const [txns, setTxns] = useState([]);
   const [form, setForm] = useState({ type: "expense", amount: "", category: "General", notes: "" });
+  const [editing, setEditing] = useState(null);
 
   const load = useCallback(() => {
     pccApi.get(`/finance/summary?scope=${scope}`).then(({ data }) => setSummary(data));
@@ -538,6 +627,35 @@ function FinanceSection({ bgCard, bgInput, textMuted, onChanged }) {
     a.click();
     a.remove();
     window.URL.revokeObjectURL(url);
+  };
+
+  const removeTxn = async (id) => {
+    if (!window.confirm("Delete this financial transaction? Account balances and reports will be recalculated.")) return;
+    try {
+      await pccApi.delete(`/finance/transactions/${id}`);
+      toast.success("Transaction deleted");
+      load();
+      onChanged();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Could not delete transaction");
+    }
+  };
+
+  const saveEdit = async (e) => {
+    e.preventDefault();
+    try {
+      await pccApi.put(`/finance/transactions/${editing.id}`, {
+        ...editing,
+        scope,
+        amount: Number(editing.amount),
+      });
+      setEditing(null);
+      toast.success("Transaction updated");
+      load();
+      onChanged();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Could not update transaction");
+    }
   };
 
   return (
@@ -590,14 +708,36 @@ function FinanceSection({ bgCard, bgInput, textMuted, onChanged }) {
       <div className={`rounded-2xl border divide-y divide-inherit ${bgCard}`}>
         {txns.length === 0 && <div className={`p-6 text-sm ${textMuted}`}>No {scope} transactions yet.</div>}
         {txns.map((t) => (
-          <div key={t.id} className="p-4 flex items-center justify-between text-sm">
+          <div key={t.id} className="p-4 text-sm">
+            {editing?.id === t.id ? (
+              <form onSubmit={saveEdit} className="grid sm:grid-cols-6 gap-2">
+                <select className={`rounded-xl border px-3 py-2 ${bgInput}`} value={editing.type} onChange={(e) => setEditing({ ...editing, type: e.target.value })}>
+                  <option value="expense">Expense</option><option value="income">Income</option><option value="transfer">Transfer</option>
+                </select>
+                <input type="number" step="0.01" className={`rounded-xl border px-3 py-2 ${bgInput}`} value={editing.amount} onChange={(e) => setEditing({ ...editing, amount: e.target.value })} required />
+                <input type="date" className={`rounded-xl border px-3 py-2 ${bgInput}`} value={editing.date || ""} onChange={(e) => setEditing({ ...editing, date: e.target.value })} />
+                <input className={`rounded-xl border px-3 py-2 ${bgInput}`} value={editing.category || ""} onChange={(e) => setEditing({ ...editing, category: e.target.value })} />
+                <input className={`rounded-xl border px-3 py-2 ${bgInput}`} value={editing.notes || ""} onChange={(e) => setEditing({ ...editing, notes: e.target.value })} />
+                <div className="flex gap-2">
+                  <button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs font-semibold px-3">Save</button>
+                  <button type="button" onClick={() => setEditing(null)} className={`rounded-xl border px-3 text-xs ${bgCard}`}>Cancel</button>
+                </div>
+              </form>
+            ) : (
+          <div className="flex items-center justify-between">
             <div>
               <div className="font-medium">{t.category} <span className={`text-xs ${textMuted}`}>({t.type})</span></div>
               <div className={`text-xs ${textMuted}`}>{t.date} {t.notes ? `· ${t.notes}` : ""}</div>
             </div>
-            <div className={`font-semibold ${t.type === "income" ? "text-emerald-400" : "text-rose-400"}`}>
-              {t.type === "income" ? "+" : "-"}{INR(t.amount)}
+            <div className="flex items-center gap-3">
+              <div className={`font-semibold ${t.type === "income" ? "text-emerald-400" : "text-rose-400"}`}>
+                {t.type === "income" ? "+" : "-"}{INR(t.amount)}
+              </div>
+              <button onClick={() => setEditing({ ...t })} title="Edit transaction" className="text-[#D4AF37] p-1"><Pencil size={15} /></button>
+              <button onClick={() => removeTxn(t.id)} title="Delete transaction" className="text-red-400 p-1"><Trash2 size={15} /></button>
             </div>
+          </div>
+            )}
           </div>
         ))}
       </div>
@@ -610,6 +750,8 @@ function FinanceSection({ bgCard, bgInput, textMuted, onChanged }) {
 function BusinessSection({ bgCard, bgInput, textMuted }) {
   const [activities, setActivities] = useState([]);
   const [decisions, setDecisions] = useState([]);
+  const [editingActivity, setEditingActivity] = useState(null);
+  const [editingDecision, setEditingDecision] = useState(null);
   const [actForm, setActForm] = useState({ activity_type: "meeting", title: "", client_name: "" });
   const [decForm, setDecForm] = useState({ title: "", decision: "", expected_outcome: "" });
 
@@ -633,6 +775,31 @@ function BusinessSection({ bgCard, bgInput, textMuted }) {
     load();
   };
 
+  const saveActivity = async (e) => {
+    e.preventDefault();
+    try {
+      await pccApi.put(`/business/activities/${editingActivity.id}`, editingActivity);
+      setEditingActivity(null); toast.success("Activity updated"); load();
+    } catch (err) { toast.error(err?.response?.data?.detail || "Could not update activity"); }
+  };
+  const removeActivity = async (id) => {
+    if (!window.confirm("Delete this business activity?")) return;
+    try { await pccApi.delete(`/business/activities/${id}`); toast.success("Activity deleted"); load(); }
+    catch (err) { toast.error(err?.response?.data?.detail || "Could not delete activity"); }
+  };
+  const saveDecision = async (e) => {
+    e.preventDefault();
+    try {
+      await pccApi.put(`/business/decisions/${editingDecision.id}`, editingDecision);
+      setEditingDecision(null); toast.success("Decision updated"); load();
+    } catch (err) { toast.error(err?.response?.data?.detail || "Could not update decision"); }
+  };
+  const removeDecision = async (id) => {
+    if (!window.confirm("Delete this founder decision?")) return;
+    try { await pccApi.delete(`/business/decisions/${id}`); toast.success("Decision deleted"); load(); }
+    catch (err) { toast.error(err?.response?.data?.detail || "Could not delete decision"); }
+  };
+
   return (
     <div className="space-y-6">
       <h2 className="text-xl font-bold">Business Management &amp; Founder Decision Log</h2>
@@ -648,9 +815,22 @@ function BusinessSection({ bgCard, bgInput, textMuted }) {
       </form>
       <div className={`rounded-2xl border divide-y divide-inherit ${bgCard}`}>
         {activities.map((a) => (
-          <div key={a.id} className="p-4 text-sm flex justify-between">
+          <div key={a.id} className="p-4 text-sm">
+            {editingActivity?.id === a.id ? (
+              <form onSubmit={saveActivity} className="grid sm:grid-cols-4 gap-2">
+                <input className={`rounded-xl border px-3 py-2 ${bgInput}`} value={editingActivity.title} onChange={(e) => setEditingActivity({ ...editingActivity, title: e.target.value })} required />
+                <input className={`rounded-xl border px-3 py-2 ${bgInput}`} value={editingActivity.client_name || ""} onChange={(e) => setEditingActivity({ ...editingActivity, client_name: e.target.value })} />
+                <select className={`rounded-xl border px-3 py-2 ${bgInput}`} value={editingActivity.status} onChange={(e) => setEditingActivity({ ...editingActivity, status: e.target.value })}>
+                  <option value="scheduled">Scheduled</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option>
+                </select>
+                <div className="flex gap-2"><button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs font-semibold px-3">Save</button><button type="button" onClick={() => setEditingActivity(null)} className={`rounded-xl border px-3 text-xs ${bgCard}`}>Cancel</button></div>
+              </form>
+            ) : (
+          <div className="flex justify-between">
             <div><span className="font-medium">{a.title}</span> <span className={`text-xs ${textMuted}`}>({a.activity_type} · {a.client_name || "Internal"})</span></div>
-            <span className="text-xs text-[#D4AF37]">{a.status}</span>
+            <div className="flex items-center gap-2"><span className="text-xs text-[#D4AF37]">{a.status}</span><button onClick={() => setEditingActivity({ ...a })} className="text-[#D4AF37] p-1"><Pencil size={15} /></button><button onClick={() => removeActivity(a.id)} className="text-red-400 p-1"><Trash2 size={15} /></button></div>
+          </div>
+            )}
           </div>
         ))}
       </div>
@@ -664,8 +844,21 @@ function BusinessSection({ bgCard, bgInput, textMuted }) {
       <div className={`rounded-2xl border divide-y divide-inherit ${bgCard}`}>
         {decisions.map((d) => (
           <div key={d.id} className="p-4 text-sm">
+            {editingDecision?.id === d.id ? (
+              <form onSubmit={saveDecision} className="grid sm:grid-cols-3 gap-2">
+                <input className={`rounded-xl border px-3 py-2 ${bgInput}`} value={editingDecision.title} onChange={(e) => setEditingDecision({ ...editingDecision, title: e.target.value })} required />
+                <input className={`rounded-xl border px-3 py-2 ${bgInput}`} value={editingDecision.decision || ""} onChange={(e) => setEditingDecision({ ...editingDecision, decision: e.target.value })} />
+                <div className="flex gap-2"><button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs font-semibold px-3">Save</button><button type="button" onClick={() => setEditingDecision(null)} className={`rounded-xl border px-3 text-xs ${bgCard}`}>Cancel</button></div>
+              </form>
+            ) : (
+            <div className="flex justify-between gap-3">
+            <div>
             <div className="font-medium">{d.title}</div>
             <div className={`text-xs ${textMuted}`}>{d.decision}</div>
+            </div>
+            <div className="flex gap-1"><button onClick={() => setEditingDecision({ ...d })} className="text-[#D4AF37] p-1"><Pencil size={15} /></button><button onClick={() => removeDecision(d.id)} className="text-red-400 p-1"><Trash2 size={15} /></button></div>
+            </div>
+            )}
           </div>
         ))}
       </div>
@@ -678,6 +871,7 @@ function BusinessSection({ bgCard, bgInput, textMuted }) {
 function ActivityTrackerSection({ bgCard, bgInput, textMuted }) {
   const [items, setItems] = useState([]);
   const [form, setForm] = useState({ title: "", duration_minutes: 30, category: "deep_work" });
+  const [editing, setEditing] = useState(null);
   const load = () => pccApi.get("/activity-tracker").then(({ data }) => setItems(data || []));
   useEffect(() => { load(); }, []);
   const add = async (e) => {
@@ -685,6 +879,16 @@ function ActivityTrackerSection({ bgCard, bgInput, textMuted }) {
     await pccApi.post("/activity-tracker", form);
     setForm({ title: "", duration_minutes: 30, category: "deep_work" });
     load();
+  };
+  const saveEdit = async (e) => {
+    e.preventDefault();
+    try { await pccApi.put(`/activity-tracker/${editing.id}`, editing); setEditing(null); toast.success("Activity updated"); load(); }
+    catch (err) { toast.error(err?.response?.data?.detail || "Could not update activity"); }
+  };
+  const remove = async (id) => {
+    if (!window.confirm("Delete this activity record?")) return;
+    try { await pccApi.delete(`/activity-tracker/${id}`); toast.success("Activity deleted"); load(); }
+    catch (err) { toast.error(err?.response?.data?.detail || "Could not delete activity"); }
   };
   return (
     <div className="space-y-5">
@@ -696,9 +900,19 @@ function ActivityTrackerSection({ bgCard, bgInput, textMuted }) {
       </form>
       <div className={`rounded-2xl border divide-y divide-inherit ${bgCard}`}>
         {items.map((i) => (
-          <div key={i.id} className="p-4 text-sm flex justify-between">
-            <span>{i.title}</span>
-            <span className={`text-xs ${textMuted}`}>{i.duration_minutes} mins · {i.date}</span>
+          <div key={i.id} className="p-4 text-sm">
+            {editing?.id === i.id ? (
+              <form onSubmit={saveEdit} className="grid sm:grid-cols-4 gap-2">
+                <input className={`rounded-xl border px-3 py-2 sm:col-span-2 ${bgInput}`} value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} />
+                <input type="number" className={`rounded-xl border px-3 py-2 ${bgInput}`} value={editing.duration_minutes} onChange={(e) => setEditing({ ...editing, duration_minutes: Number(e.target.value) })} />
+                <div className="flex gap-2"><button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs font-semibold px-3">Save</button><button type="button" onClick={() => setEditing(null)} className={`rounded-xl border px-3 text-xs ${bgCard}`}>Cancel</button></div>
+              </form>
+            ) : (
+            <div className="flex justify-between">
+              <span>{i.title}</span>
+              <div className="flex items-center gap-2"><span className={`text-xs ${textMuted}`}>{i.duration_minutes} mins · {i.date}</span><button onClick={() => setEditing({ ...i })} className="text-[#D4AF37] p-1"><Pencil size={15} /></button><button onClick={() => remove(i.id)} className="text-red-400 p-1"><Trash2 size={15} /></button></div>
+            </div>
+            )}
           </div>
         ))}
       </div>
@@ -709,6 +923,7 @@ function ActivityTrackerSection({ bgCard, bgInput, textMuted }) {
 function GoalsSection({ bgCard, bgInput, textMuted }) {
   const [goals, setGoals] = useState([]);
   const [form, setForm] = useState({ title: "", goal_type: "personal", target_value: 100, current_value: 0, unit: "%" });
+  const [editing, setEditing] = useState(null);
   const load = () => pccApi.get("/goals").then(({ data }) => setGoals(data || []));
   useEffect(() => { load(); }, []);
   const add = async (e) => {
@@ -716,6 +931,29 @@ function GoalsSection({ bgCard, bgInput, textMuted }) {
     await pccApi.post("/goals", form);
     setForm({ title: "", goal_type: "personal", target_value: 100, current_value: 0, unit: "%" });
     load();
+  };
+
+  const saveEdit = async (e) => {
+    e.preventDefault();
+    try {
+      await pccApi.put(`/goals/${editing.id}`, editing);
+      setEditing(null);
+      toast.success("Goal updated");
+      load();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Could not update goal");
+    }
+  };
+
+  const remove = async (id) => {
+    if (!window.confirm("Delete this goal? This will not delete unrelated records.")) return;
+    try {
+      await pccApi.delete(`/goals/${id}`);
+      toast.success("Goal deleted");
+      load();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Could not delete goal");
+    }
   };
   return (
     <div className="space-y-5">
@@ -734,11 +972,31 @@ function GoalsSection({ bgCard, bgInput, textMuted }) {
           const pct = g.target_value ? Math.min(100, Math.round((g.current_value / g.target_value) * 100)) : 0;
           return (
             <div key={g.id} className={`rounded-2xl border p-4 ${bgCard}`}>
+              {editing?.id === g.id ? (
+                <form onSubmit={saveEdit} className="space-y-2">
+                  <input className={`w-full rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} required />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input type="number" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={editing.current_value} onChange={(e) => setEditing({ ...editing, current_value: Number(e.target.value) })} />
+                    <input type="number" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={editing.target_value} onChange={(e) => setEditing({ ...editing, target_value: Number(e.target.value) })} />
+                  </div>
+                  <div className="flex gap-2">
+                    <button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs font-semibold px-3 py-2">Save</button>
+                    <button type="button" onClick={() => setEditing(null)} className={`rounded-xl border px-3 text-xs ${bgCard}`}>Cancel</button>
+                  </div>
+                </form>
+              ) : (
+              <>
               <div className="flex justify-between text-sm font-medium"><span>{g.title}</span><span className="text-[#D4AF37]">{pct}%</span></div>
               <div className={`text-xs mt-1 ${textMuted}`}>{g.goal_type}</div>
               <div className="w-full h-2 rounded-full bg-slate-700/40 mt-3 overflow-hidden">
                 <div className="h-full bg-[#D4AF37]" style={{ width: `${pct}%` }} />
               </div>
+              <div className="flex justify-end gap-1 mt-2">
+                <button onClick={() => setEditing({ ...g })} title="Edit goal" className="text-[#D4AF37] p-1"><Pencil size={15} /></button>
+                <button onClick={() => remove(g.id)} title="Delete goal" className="text-red-400 p-1"><Trash2 size={15} /></button>
+              </div>
+              </>
+              )}
             </div>
           );
         })}
@@ -750,6 +1008,7 @@ function GoalsSection({ bgCard, bgInput, textMuted }) {
 function JournalSection({ bgCard, bgInput, textMuted }) {
   const [entries, setEntries] = useState([]);
   const [form, setForm] = useState({ completed_summary: "", lessons_learned: "", tomorrow_priorities: "" });
+  const [editing, setEditing] = useState(null);
   const load = () => pccApi.get("/journals").then(({ data }) => setEntries(data || []));
   useEffect(() => { load(); }, []);
   const add = async (e) => {
@@ -758,6 +1017,29 @@ function JournalSection({ bgCard, bgInput, textMuted }) {
     setForm({ completed_summary: "", lessons_learned: "", tomorrow_priorities: "" });
     toast.success("Daily journal saved");
     load();
+  };
+
+  const saveEdit = async (e) => {
+    e.preventDefault();
+    try {
+      await pccApi.put(`/journals/${editing.id}`, editing);
+      setEditing(null);
+      toast.success("Journal entry updated");
+      load();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Could not update journal");
+    }
+  };
+
+  const remove = async (id) => {
+    if (!window.confirm("Permanently delete this journal entry?")) return;
+    try {
+      await pccApi.delete(`/journals/${id}`);
+      toast.success("Journal entry deleted");
+      load();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Could not delete journal");
+    }
   };
   return (
     <div className="space-y-5">
@@ -771,9 +1053,28 @@ function JournalSection({ bgCard, bgInput, textMuted }) {
       <div className="space-y-3">
         {entries.map((j) => (
           <div key={j.id} className={`rounded-2xl border p-4 text-sm ${bgCard}`}>
+            {editing?.id === j.id ? (
+              <form onSubmit={saveEdit} className="space-y-2">
+                <input type="date" className={`w-full rounded-xl border px-3 py-2 ${bgInput}`} value={editing.date || ""} onChange={(e) => setEditing({ ...editing, date: e.target.value })} />
+                <textarea className={`w-full rounded-xl border p-3 ${bgInput}`} value={editing.completed_summary || ""} onChange={(e) => setEditing({ ...editing, completed_summary: e.target.value })} />
+                <textarea className={`w-full rounded-xl border p-3 ${bgInput}`} value={editing.lessons_learned || ""} onChange={(e) => setEditing({ ...editing, lessons_learned: e.target.value })} />
+                <textarea className={`w-full rounded-xl border p-3 ${bgInput}`} value={editing.tomorrow_priorities || ""} onChange={(e) => setEditing({ ...editing, tomorrow_priorities: e.target.value })} />
+                <div className="flex gap-2">
+                  <button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs font-semibold px-4 py-2">Save Changes</button>
+                  <button type="button" onClick={() => setEditing(null)} className={`rounded-xl border px-4 text-xs ${bgCard}`}>Cancel</button>
+                </div>
+              </form>
+            ) : (
+              <>
             <div className="font-semibold text-[#D4AF37] text-xs mb-1">{j.date}</div>
             <div>{j.completed_summary}</div>
             {j.lessons_learned && <div className={`text-xs mt-1 ${textMuted}`}>Lesson: {j.lessons_learned}</div>}
+            <div className="flex justify-end gap-1 mt-2">
+              <button onClick={() => setEditing({ ...j })} title="Edit journal" className="text-[#D4AF37] p-1"><Pencil size={15} /></button>
+              <button onClick={() => remove(j.id)} title="Delete journal" className="text-red-400 p-1"><Trash2 size={15} /></button>
+            </div>
+              </>
+            )}
           </div>
         ))}
       </div>

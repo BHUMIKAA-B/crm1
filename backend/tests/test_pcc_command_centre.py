@@ -144,3 +144,56 @@ def test_pcc_business_goals_journal_reports_and_backup():
     backup = client.get("/api/pcc/backup/export", headers=headers)
     assert backup.status_code == 200
     assert "Whitefield Inspection" in backup.text
+
+
+def test_pcc_finance_edit_delete_and_account_balance_recalculation():
+    headers = _login_pcc()
+
+    account = client.post(
+        "/api/pcc/finance/accounts",
+        headers=headers,
+        json={"scope": "personal", "name": "Test Savings", "balance": 10000},
+    ).json()
+
+    expense = client.post(
+        "/api/pcc/finance/transactions",
+        headers=headers,
+        json={
+            "scope": "personal",
+            "type": "expense",
+            "amount": 5000,
+            "category": "Travel",
+            "account_id": account["id"],
+            "date": "2026-12-18",
+        },
+    ).json()
+    assert account["balance"] == 10000
+
+    account_after_create = client.get(
+        "/api/pcc/finance/accounts?scope=personal", headers=headers
+    ).json()
+    created_account = next(a for a in account_after_create if a["id"] == account["id"])
+    assert created_account["balance"] == 5000
+
+    updated = client.put(
+        f"/api/pcc/finance/transactions/{expense['id']}",
+        headers=headers,
+        json={"amount": 3000, "category": "Local Travel", "date": "2026-12-19"},
+    )
+    assert updated.status_code == 200
+
+    accounts = client.get("/api/pcc/finance/accounts?scope=personal", headers=headers).json()
+    updated_account = next(a for a in accounts if a["id"] == account["id"])
+    assert updated_account["balance"] == 7000
+
+    summary = client.get("/api/pcc/finance/summary?scope=personal", headers=headers).json()
+    assert summary["total_expense"] == 3000
+
+    deleted = client.delete(
+        f"/api/pcc/finance/transactions/{expense['id']}", headers=headers
+    )
+    assert deleted.status_code == 200
+
+    accounts = client.get("/api/pcc/finance/accounts?scope=personal", headers=headers).json()
+    restored_account = next(a for a in accounts if a["id"] == account["id"])
+    assert restored_account["balance"] == 10000
