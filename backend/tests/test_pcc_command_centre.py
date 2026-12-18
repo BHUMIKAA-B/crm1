@@ -197,3 +197,15 @@ def test_pcc_finance_edit_delete_and_account_balance_recalculation():
     accounts = client.get("/api/pcc/finance/accounts?scope=personal", headers=headers).json()
     restored_account = next(a for a in accounts if a["id"] == account["id"])
     assert restored_account["balance"] == 10000
+
+    archive = client.get("/api/pcc/archive", headers=headers).json()
+    assert len(archive) == 1
+    restored = client.post(
+        f"/api/pcc/archive/{archive[0]['archive_id']}/restore",
+        headers=headers,
+    )
+    assert restored.status_code == 200
+
+    accounts = client.get("/api/pcc/finance/accounts?scope=personal", headers=headers).json()
+    restored_account = next(a for a in accounts if a["id"] == account["id"])
+    assert restored_account["balance"] == 7000

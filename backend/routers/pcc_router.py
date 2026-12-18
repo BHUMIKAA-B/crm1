@@ -585,6 +585,16 @@ async def delete_transaction(tid: str, owner: dict = Depends(get_current_pcc_own
             {"id": tx["to_account_id"], "owner_id": owner["id"]},
             {"$inc": {"balance": -amount}, "$set": {"updated_at": now_iso()}},
         )
+    archived = {**tx}
+    archived.pop("_id", None)
+    archived.update({
+        "archive_id": new_id(),
+        "owner_id": owner["id"],
+        "entity": "finance_transaction",
+        "deleted_at": now_iso(),
+        "restored": False,
+    })
+    await db.pcc_archive().insert_one(archived)
     await db.pcc_transactions().delete_one({"id": tid, "owner_id": owner["id"]})
     await _audit(owner["id"], "delete_transaction", "finance_transaction", tid, f"{tx.get('scope')}:{tx.get('amount')}")
     return {"ok": True}
@@ -1312,6 +1322,19 @@ async def delete_notification(nid: str, owner: dict = Depends(get_current_pcc_ow
     return {"ok": True}
 
 
+@router.put("/notifications/{nid}")
+async def update_notification(nid: str, body: dict, owner: dict = Depends(get_current_pcc_owner)):
+    allowed = ("title", "read")
+    upd = {k: v for k, v in body.items() if k in allowed}
+    if not upd:
+        raise HTTPException(status_code=400, detail="No valid fields provided.")
+    upd["updated_at"] = now_iso()
+    res = await db.pcc_notifications().update_one({"id": nid, "owner_id": owner["id"]}, {"$set": upd})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    return await db.pcc_notifications().find_one({"id": nid, "owner_id": owner["id"]}, {"_id": 0})
+
+
 @router.get("/settings")
 async def get_pcc_settings(owner: dict = Depends(get_current_pcc_owner)):
     return owner.get("settings") or {}
@@ -1333,6 +1356,57 @@ async def list_pcc_audit_logs(owner: dict = Depends(get_current_pcc_owner)):
     return await db.pcc_audit_logs().find({"owner_id": owner["id"]}, {"_id": 0}).sort("created_at", -1).limit(200).to_list(200)
 
 
+@router.get("/archive")
+async def list_archived_finance(owner: dict = Depends(get_current_pcc_owner)):
+    rows = await db.pcc_archive().find(
+        {"owner_id": owner["id"], "restored": False},
+        {"_id": 0},
+    ).sort("deleted_at", -1).to_list(500)
+    return rows
+
+
+@router.post("/archive/{archive_id}/restore")
+async def restore_archived_transaction(archive_id: str, owner: dict = Depends(get_current_pcc_owner)):
+    archived = await db.pcc_archive().find_one({
+        "archive_id": archive_id,
+        "owner_id": owner["id"],
+        "restored": False,
+    })
+    if not archived:
+        raise HTTPException(status_code=404, detail="Archived record not found.")
+
+    restored = {k: v for k, v in archived.items() if k not in (
+        "_id", "archive_id", "entity", "deleted_at", "restored",
+    )}
+    restored["restored_at"] = now_iso()
+    restored["updated_at"] = now_iso()
+    await db.pcc_transactions().update_one(
+        {"id": restored["id"], "owner_id": owner["id"]},
+        {"$set": restored},
+        upsert=True,
+    )
+
+    amount = float(restored.get("amount") or 0)
+    tx_type = restored.get("type")
+    if restored.get("account_id"):
+        delta = amount if tx_type == "income" else -amount
+        await db.pcc_accounts().update_one(
+            {"id": restored["account_id"], "owner_id": owner["id"]},
+            {"$inc": {"balance": delta}, "$set": {"updated_at": now_iso()}},
+        )
+    if tx_type == "transfer" and restored.get("to_account_id"):
+        await db.pcc_accounts().update_one(
+            {"id": restored["to_account_id"], "owner_id": owner["id"]},
+            {"$inc": {"balance": amount}, "$set": {"updated_at": now_iso()}},
+        )
+    await db.pcc_archive().update_one(
+        {"archive_id": archive_id, "owner_id": owner["id"]},
+        {"$set": {"restored": True, "restored_at": now_iso()}},
+    )
+    await _audit(owner["id"], "restore_transaction", "finance_transaction", restored["id"])
+    return {"ok": True, "transaction": restored}
+
+
 @router.get("/backup/export")
 async def export_full_backup(owner: dict = Depends(get_current_pcc_owner)):
     oid = owner["id"]
@@ -1343,6 +1417,7 @@ async def export_full_backup(owner: dict = Depends(get_current_pcc_owner)):
         "routines": await db.pcc_routines().find({"owner_id": oid}, {"_id": 0}).to_list(500),
         "accounts": await db.pcc_accounts().find({"owner_id": oid}, {"_id": 0}).to_list(500),
         "transactions": await db.pcc_transactions().find({"owner_id": oid}, {"_id": 0}).to_list(10000),
+        "archived_transactions": await db.pcc_archive().find({"owner_id": oid}, {"_id": 0}).to_list(5000),
         "budgets": await db.pcc_budgets().find({"owner_id": oid}, {"_id": 0}).to_list(500),
         "business_activities": await db.pcc_business_activities().find({"owner_id": oid}, {"_id": 0}).to_list(1000),
         "goals": await db.pcc_goals().find({"owner_id": oid}, {"_id": 0}).to_list(500),

@@ -302,6 +302,10 @@ def pcc_notifications():
     return get_db()["pcc_notifications"]
 
 
+def pcc_archive():
+    return get_db()["pcc_archive"]
+
+
 def pcc_audit_logs():
     return get_db()["pcc_audit_logs"]
 

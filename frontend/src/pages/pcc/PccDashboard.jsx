@@ -101,6 +101,17 @@ export default function PccDashboard() {
     }
   };
 
+  const removeNotification = async (id) => {
+    if (!window.confirm("Delete this notification?")) return;
+    try {
+      await pccApi.delete(`/notifications/${id}`);
+      loadDashboard();
+      toast.success("Notification deleted");
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Could not delete notification");
+    }
+  };
+
   const bgMain = darkMode ? "bg-[#0A192F] text-white" : "bg-slate-50 text-slate-900";
   const bgCard = darkMode ? "bg-[#112240] border-[#1E3A5F]" : "bg-white border-slate-200";
   const bgInput = darkMode
@@ -221,12 +232,16 @@ export default function PccDashboard() {
                 {notifs.items?.length > 0 && (
                   <div className="max-h-40 overflow-y-auto space-y-1.5 text-xs">
                     {notifs.items.slice(0, 5).map((n) => (
-                      <div key={n.id} className="p-2 rounded-lg border border-inherit">
-                        <div className="font-medium">{n.title}</div>
-                        <div className={`text-[10px] ${textMuted}`}>{n.date}</div>
+                      <div key={n.id} className="p-2 rounded-lg border border-inherit flex items-center justify-between gap-2">
+                        <div>
+                          <div className="font-medium">{n.title}</div>
+                          <div className={`text-[10px] ${textMuted}`}>{n.date}</div>
+                        </div>
+                        <button title="Delete notification" onClick={() => removeNotification(n.id)} className="text-red-400 p-1"><Trash2 size={13} /></button>
                       </div>
                     ))}
                   </div>
+
                 )}
 
                 <div className="pt-1 space-y-2">
@@ -599,10 +614,25 @@ function FinanceSection({ bgCard, bgInput, textMuted, onChanged }) {
   const [txns, setTxns] = useState([]);
   const [form, setForm] = useState({ type: "expense", amount: "", category: "General", notes: "" });
   const [editing, setEditing] = useState(null);
+  const [accounts, setAccounts] = useState([]);
+  const [budgets, setBudgets] = useState([]);
+  const [recurring, setRecurring] = useState([]);
+  const [rpItems, setRpItems] = useState([]);
+  const [archive, setArchive] = useState([]);
+  const [subEditing, setSubEditing] = useState(null);
+  const [accountForm, setAccountForm] = useState({ name: "", account_type: "bank", institution: "", balance: "" });
+  const [budgetForm, setBudgetForm] = useState({ category: "General", monthly_limit: "", month: "" });
+  const [recurringForm, setRecurringForm] = useState({ title: "", amount: "", frequency: "monthly", next_due_date: "", status: "active" });
+  const [rpForm, setRpForm] = useState({ kind: "receivable", party_name: "", amount: "", due_date: "", status: "pending", notes: "" });
 
   const load = useCallback(() => {
     pccApi.get(`/finance/summary?scope=${scope}`).then(({ data }) => setSummary(data));
     pccApi.get(`/finance/transactions?scope=${scope}`).then(({ data }) => setTxns(data || []));
+    pccApi.get(`/finance/accounts?scope=${scope}`).then(({ data }) => setAccounts(data || []));
+    pccApi.get(`/finance/budgets?scope=${scope}`).then(({ data }) => setBudgets(data || []));
+    pccApi.get(`/finance/recurring?scope=${scope}`).then(({ data }) => setRecurring(data || []));
+    pccApi.get(`/finance/receivables-payables?scope=${scope}`).then(({ data }) => setRpItems(data || []));
+    pccApi.get("/archive").then(({ data }) => setArchive(data || []));
   }, [scope]);
 
   useEffect(() => { load(); }, [load]);
@@ -656,6 +686,58 @@ function FinanceSection({ bgCard, bgInput, textMuted, onChanged }) {
     } catch (err) {
       toast.error(err?.response?.data?.detail || "Could not update transaction");
     }
+  };
+
+  const addAccount = async (e) => {
+    e.preventDefault();
+    try {
+      await pccApi.post("/finance/accounts", { ...accountForm, scope, balance: Number(accountForm.balance || 0) });
+      setAccountForm({ name: "", account_type: "bank", institution: "", balance: "" });
+      toast.success("Account saved"); load(); onChanged();
+    } catch (err) { toast.error(err?.response?.data?.detail || "Could not save account"); }
+  };
+  const addBudget = async (e) => {
+    e.preventDefault();
+    try {
+      await pccApi.post("/finance/budgets", { ...budgetForm, scope, monthly_limit: Number(budgetForm.monthly_limit || 0) });
+      setBudgetForm({ category: "General", monthly_limit: "", month: "" });
+      toast.success("Budget saved"); load();
+    } catch (err) { toast.error(err?.response?.data?.detail || "Could not save budget"); }
+  };
+  const addRecurring = async (e) => {
+    e.preventDefault();
+    try {
+      await pccApi.post("/finance/recurring", { ...recurringForm, scope, amount: Number(recurringForm.amount || 0) });
+      setRecurringForm({ title: "", amount: "", frequency: "monthly", next_due_date: "", status: "active" });
+      toast.success("Recurring payment saved"); load(); onChanged();
+    } catch (err) { toast.error(err?.response?.data?.detail || "Could not save recurring payment"); }
+  };
+  const addRp = async (e) => {
+    e.preventDefault();
+    try {
+      await pccApi.post("/finance/receivables-payables", { ...rpForm, scope, amount: Number(rpForm.amount || 0) });
+      setRpForm({ kind: "receivable", party_name: "", amount: "", due_date: "", status: "pending", notes: "" });
+      toast.success("Record saved"); load();
+    } catch (err) { toast.error(err?.response?.data?.detail || "Could not save record"); }
+  };
+
+  const saveSubRecord = async (e) => {
+    e.preventDefault();
+    try {
+      await pccApi.put(subEditing.endpoint, subEditing.value);
+      setSubEditing(null);
+      toast.success("Record updated");
+      load(); onChanged();
+    } catch (err) { toast.error(err?.response?.data?.detail || "Could not update record"); }
+  };
+  const removeSubRecord = async (endpoint, label) => {
+    if (!window.confirm(`Delete this ${label}?`)) return;
+    try { await pccApi.delete(endpoint); toast.success("Record deleted"); load(); onChanged(); }
+    catch (err) { toast.error(err?.response?.data?.detail || "Could not delete record"); }
+  };
+  const restoreArchived = async (archiveId) => {
+    try { await pccApi.post(`/archive/${archiveId}/restore`); toast.success("Transaction restored"); load(); onChanged(); }
+    catch (err) { toast.error(err?.response?.data?.detail || "Could not restore transaction"); }
   };
 
   return (
@@ -741,6 +823,107 @@ function FinanceSection({ bgCard, bgInput, textMuted, onChanged }) {
           </div>
         ))}
       </div>
+      <div className="grid lg:grid-cols-2 gap-4">
+        <section className={`rounded-2xl border p-4 space-y-3 ${bgCard}`}>
+          <h3 className="font-semibold text-sm">Accounts</h3>
+          <form onSubmit={addAccount} className="grid sm:grid-cols-3 gap-2">
+            <input className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} placeholder="Account name" value={accountForm.name} onChange={(e) => setAccountForm({ ...accountForm, name: e.target.value })} required />
+            <input type="number" step="0.01" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} placeholder="Balance" value={accountForm.balance} onChange={(e) => setAccountForm({ ...accountForm, balance: e.target.value })} />
+            <button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs font-semibold">Add</button>
+          </form>
+          {accounts.map((a) => (
+            subEditing?.kind === "account" && subEditing.id === a.id ? (
+              <form key={a.id} onSubmit={saveSubRecord} className="grid grid-cols-3 gap-2">
+                <input className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={subEditing.value.name} onChange={(e) => setSubEditing({ ...subEditing, value: { ...subEditing.value, name: e.target.value } })} required />
+                <input type="number" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={subEditing.value.balance} onChange={(e) => setSubEditing({ ...subEditing, value: { ...subEditing.value, balance: Number(e.target.value) } })} />
+                <div className="flex gap-2"><button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs px-3">Save</button><button type="button" onClick={() => setSubEditing(null)} className={`rounded-xl border px-3 text-xs ${bgCard}`}>Cancel</button></div>
+              </form>
+            ) : (
+              <div key={a.id} className="flex justify-between items-center border-t border-inherit pt-2 text-sm">
+                <span className="font-medium">{a.name}</span>
+                <div className="flex items-center gap-2"><span>{INR(a.balance)}</span><button title="Edit account" onClick={() => setSubEditing({ kind: "account", id: a.id, endpoint: `/finance/accounts/${a.id}`, value: { ...a } })} className="text-[#D4AF37]"><Pencil size={14} /></button><button title="Delete account" onClick={() => removeSubRecord(`/finance/accounts/${a.id}`, "account")} className="text-red-400"><Trash2 size={14} /></button></div>
+              </div>
+            )
+          ))}
+        </section>
+        <section className={`rounded-2xl border p-4 space-y-3 ${bgCard}`}>
+          <h3 className="font-semibold text-sm">Budgets</h3>
+          <form onSubmit={addBudget} className="grid sm:grid-cols-4 gap-2">
+            <input className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} placeholder="Category" value={budgetForm.category} onChange={(e) => setBudgetForm({ ...budgetForm, category: e.target.value })} />
+            <input type="number" step="0.01" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} placeholder="Limit" value={budgetForm.monthly_limit} onChange={(e) => setBudgetForm({ ...budgetForm, monthly_limit: e.target.value })} />
+            <input type="month" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={budgetForm.month} onChange={(e) => setBudgetForm({ ...budgetForm, month: e.target.value })} />
+            <button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs font-semibold">Add</button>
+          </form>
+          {budgets.map((b) => subEditing?.kind === "budget" && subEditing.id === b.id ? (
+            <form key={b.id} onSubmit={saveSubRecord} className="grid grid-cols-3 gap-2">
+              <input className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={subEditing.value.category} onChange={(e) => setSubEditing({ ...subEditing, value: { ...subEditing.value, category: e.target.value } })} />
+              <input type="number" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={subEditing.value.monthly_limit} onChange={(e) => setSubEditing({ ...subEditing, value: { ...subEditing.value, monthly_limit: Number(e.target.value) } })} />
+              <div className="flex gap-2"><button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs px-3">Save</button><button type="button" onClick={() => setSubEditing(null)} className={`rounded-xl border px-3 text-xs ${bgCard}`}>Cancel</button></div>
+            </form>
+          ) : (
+            <div key={b.id} className="flex justify-between items-center border-t border-inherit pt-2 text-sm">
+              <span>{b.category} · {b.month}</span>
+              <div className="flex items-center gap-2"><span>{INR(b.monthly_limit)}</span><button title="Edit budget" onClick={() => setSubEditing({ kind: "budget", id: b.id, endpoint: `/finance/budgets/${b.id}`, value: { ...b } })} className="text-[#D4AF37]"><Pencil size={14} /></button><button title="Delete budget" onClick={() => removeSubRecord(`/finance/budgets/${b.id}`, "budget")} className="text-red-400"><Trash2 size={14} /></button></div>
+            </div>
+          ))}
+        </section>
+        <section className={`rounded-2xl border p-4 space-y-3 ${bgCard}`}>
+          <h3 className="font-semibold text-sm">Recurring Payments</h3>
+          <form onSubmit={addRecurring} className="grid sm:grid-cols-4 gap-2">
+            <input className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} placeholder="Title" value={recurringForm.title} onChange={(e) => setRecurringForm({ ...recurringForm, title: e.target.value })} required />
+            <input type="number" step="0.01" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} placeholder="Amount" value={recurringForm.amount} onChange={(e) => setRecurringForm({ ...recurringForm, amount: e.target.value })} required />
+            <input type="date" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={recurringForm.next_due_date} onChange={(e) => setRecurringForm({ ...recurringForm, next_due_date: e.target.value })} />
+            <button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs font-semibold">Add</button>
+          </form>
+          {recurring.map((r) => subEditing?.kind === "recurring" && subEditing.id === r.id ? (
+            <form key={r.id} onSubmit={saveSubRecord} className="grid grid-cols-4 gap-2">
+              <input className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={subEditing.value.title} onChange={(e) => setSubEditing({ ...subEditing, value: { ...subEditing.value, title: e.target.value } })} />
+              <input type="number" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={subEditing.value.amount} onChange={(e) => setSubEditing({ ...subEditing, value: { ...subEditing.value, amount: Number(e.target.value) } })} />
+              <input type="date" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={subEditing.value.next_due_date || ""} onChange={(e) => setSubEditing({ ...subEditing, value: { ...subEditing.value, next_due_date: e.target.value } })} />
+              <div className="flex gap-2"><button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs px-3">Save</button><button type="button" onClick={() => setSubEditing(null)} className={`rounded-xl border px-3 text-xs ${bgCard}`}>Cancel</button></div>
+            </form>
+          ) : (
+            <div key={r.id} className="flex justify-between items-center border-t border-inherit pt-2 text-sm">
+              <span>{r.title} · Due {r.next_due_date}</span>
+              <div className="flex items-center gap-2"><span>{INR(r.amount)}</span><button title="Edit recurring payment" onClick={() => setSubEditing({ kind: "recurring", id: r.id, endpoint: `/finance/recurring/${r.id}`, value: { ...r } })} className="text-[#D4AF37]"><Pencil size={14} /></button><button title="Delete recurring payment" onClick={() => removeSubRecord(`/finance/recurring/${r.id}`, "recurring payment")} className="text-red-400"><Trash2 size={14} /></button></div>
+            </div>
+          ))}
+        </section>
+        <section className={`rounded-2xl border p-4 space-y-3 ${bgCard}`}>
+          <h3 className="font-semibold text-sm">Receivables &amp; Payables</h3>
+          <form onSubmit={addRp} className="grid sm:grid-cols-5 gap-2">
+            <select className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={rpForm.kind} onChange={(e) => setRpForm({ ...rpForm, kind: e.target.value })}><option value="receivable">Receivable</option><option value="payable">Payable</option></select>
+            <input className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} placeholder="Party" value={rpForm.party_name} onChange={(e) => setRpForm({ ...rpForm, party_name: e.target.value })} required />
+            <input type="number" step="0.01" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} placeholder="Amount" value={rpForm.amount} onChange={(e) => setRpForm({ ...rpForm, amount: e.target.value })} required />
+            <input type="date" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={rpForm.due_date} onChange={(e) => setRpForm({ ...rpForm, due_date: e.target.value })} />
+            <button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs font-semibold">Add</button>
+          </form>
+          {rpItems.map((r) => subEditing?.kind === "rp" && subEditing.id === r.id ? (
+            <form key={r.id} onSubmit={saveSubRecord} className="grid grid-cols-4 gap-2">
+              <input className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={subEditing.value.party_name} onChange={(e) => setSubEditing({ ...subEditing, value: { ...subEditing.value, party_name: e.target.value } })} />
+              <input type="number" className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={subEditing.value.amount} onChange={(e) => setSubEditing({ ...subEditing, value: { ...subEditing.value, amount: Number(e.target.value) } })} />
+              <select className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} value={subEditing.value.status} onChange={(e) => setSubEditing({ ...subEditing, value: { ...subEditing.value, status: e.target.value } })}><option value="pending">Pending</option><option value="paid">Paid</option><option value="overdue">Overdue</option></select>
+              <div className="flex gap-2"><button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs px-3">Save</button><button type="button" onClick={() => setSubEditing(null)} className={`rounded-xl border px-3 text-xs ${bgCard}`}>Cancel</button></div>
+            </form>
+          ) : (
+            <div key={r.id} className="flex justify-between items-center border-t border-inherit pt-2 text-sm">
+              <span>{r.party_name} · {r.kind} · {r.status}</span>
+              <div className="flex items-center gap-2"><span>{INR(r.amount)}</span><button title="Edit record" onClick={() => setSubEditing({ kind: "rp", id: r.id, endpoint: `/finance/receivables-payables/${r.id}`, value: { ...r } })} className="text-[#D4AF37]"><Pencil size={14} /></button><button title="Delete record" onClick={() => removeSubRecord(`/finance/receivables-payables/${r.id}`, "receivable/payable")} className="text-red-400"><Trash2 size={14} /></button></div>
+            </div>
+          ))}
+        </section>
+      </div>
+      {archive.length > 0 && (
+        <section className={`rounded-2xl border p-4 ${bgCard}`}>
+          <h3 className="font-semibold text-sm mb-3">Deleted Financial Transactions</h3>
+          {archive.map((a) => (
+            <div key={a.archive_id} className="py-2 flex justify-between items-center text-sm">
+              <span>{a.category} · {a.date} · {INR(a.amount)}</span>
+              <button onClick={() => restoreArchived(a.archive_id)} className="text-xs rounded-xl border border-[#D4AF37] text-[#D4AF37] px-3 py-1.5">Restore</button>
+            </div>
+          ))}
+        </section>
+      )}
     </div>
   );
 }
@@ -750,6 +933,9 @@ function FinanceSection({ bgCard, bgInput, textMuted, onChanged }) {
 function BusinessSection({ bgCard, bgInput, textMuted }) {
   const [activities, setActivities] = useState([]);
   const [decisions, setDecisions] = useState([]);
+  const [failures, setFailures] = useState([]);
+  const [failureForm, setFailureForm] = useState({ title: "", what_happened: "", lesson_learned: "", action_item: "" });
+  const [editingFailure, setEditingFailure] = useState(null);
   const [editingActivity, setEditingActivity] = useState(null);
   const [editingDecision, setEditingDecision] = useState(null);
   const [actForm, setActForm] = useState({ activity_type: "meeting", title: "", client_name: "" });
@@ -758,6 +944,7 @@ function BusinessSection({ bgCard, bgInput, textMuted }) {
   const load = () => {
     pccApi.get("/business/activities").then(({ data }) => setActivities(data || []));
     pccApi.get("/business/decisions").then(({ data }) => setDecisions(data || []));
+    pccApi.get("/business/failures").then(({ data }) => setFailures(data || []));
   };
   useEffect(() => { load(); }, []);
 
@@ -773,6 +960,30 @@ function BusinessSection({ bgCard, bgInput, textMuted }) {
     await pccApi.post("/business/decisions", decForm);
     setDecForm({ title: "", decision: "", expected_outcome: "" });
     load();
+  };
+
+  const addFailure = async (e) => {
+    e.preventDefault();
+    try {
+      await pccApi.post("/business/failures", failureForm);
+      setFailureForm({ title: "", what_happened: "", lesson_learned: "", action_item: "" });
+      toast.success("Failure/learning entry saved");
+      load();
+    } catch (err) { toast.error(err?.response?.data?.detail || "Could not save entry"); }
+  };
+  const saveFailure = async (e) => {
+    e.preventDefault();
+    try {
+      await pccApi.put(`/business/failures/${editingFailure.id}`, editingFailure);
+      setEditingFailure(null);
+      toast.success("Entry updated");
+      load();
+    } catch (err) { toast.error(err?.response?.data?.detail || "Could not update entry"); }
+  };
+  const removeFailure = async (id) => {
+    if (!window.confirm("Delete this failure and learning log entry?")) return;
+    try { await pccApi.delete(`/business/failures/${id}`); toast.success("Entry deleted"); load(); }
+    catch (err) { toast.error(err?.response?.data?.detail || "Could not delete entry"); }
   };
 
   const saveActivity = async (e) => {
@@ -861,6 +1072,32 @@ function BusinessSection({ bgCard, bgInput, textMuted }) {
             )}
           </div>
         ))}
+      <h3 className="font-semibold">Failure &amp; Learning Log</h3>
+      <form onSubmit={addFailure} className={`rounded-2xl border p-4 grid sm:grid-cols-4 gap-3 ${bgCard}`}>
+        <input className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} placeholder="Title" value={failureForm.title} onChange={(e) => setFailureForm({ ...failureForm, title: e.target.value })} required />
+        <input className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} placeholder="What happened" value={failureForm.what_happened} onChange={(e) => setFailureForm({ ...failureForm, what_happened: e.target.value })} />
+        <input className={`rounded-xl border px-3 py-2 text-sm ${bgInput}`} placeholder="Lesson learned" value={failureForm.lesson_learned} onChange={(e) => setFailureForm({ ...failureForm, lesson_learned: e.target.value })} />
+        <button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] font-semibold text-sm py-2">Log Entry</button>
+      </form>
+      <div className={`rounded-2xl border divide-y divide-inherit ${bgCard}`}>
+        {failures.map((f) => (
+          <div key={f.id} className="p-4 text-sm">
+            {editingFailure?.id === f.id ? (
+              <form onSubmit={saveFailure} className="grid sm:grid-cols-4 gap-2">
+                <input className={`rounded-xl border px-3 py-2 ${bgInput}`} value={editingFailure.title} onChange={(e) => setEditingFailure({ ...editingFailure, title: e.target.value })} required />
+                <input className={`rounded-xl border px-3 py-2 ${bgInput}`} value={editingFailure.what_happened || ""} onChange={(e) => setEditingFailure({ ...editingFailure, what_happened: e.target.value })} />
+                <input className={`rounded-xl border px-3 py-2 ${bgInput}`} value={editingFailure.lesson_learned || ""} onChange={(e) => setEditingFailure({ ...editingFailure, lesson_learned: e.target.value })} />
+                <div className="flex gap-2"><button type="submit" className="rounded-xl bg-[#D4AF37] text-[#0A192F] text-xs px-3">Save</button><button type="button" onClick={() => setEditingFailure(null)} className={`rounded-xl border px-3 text-xs ${bgCard}`}>Cancel</button></div>
+              </form>
+            ) : (
+              <div className="flex justify-between gap-3">
+                <div><div className="font-medium">{f.title}</div><div className={`text-xs ${textMuted}`}>{f.lesson_learned || f.what_happened}</div></div>
+                <div className="flex gap-1"><button title="Edit entry" onClick={() => setEditingFailure({ ...f })} className="text-[#D4AF37] p-1"><Pencil size={15} /></button><button title="Delete entry" onClick={() => removeFailure(f.id)} className="text-red-400 p-1"><Trash2 size={15} /></button></div>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
       </div>
     </div>
   );
