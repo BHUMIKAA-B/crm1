@@ -34,6 +34,7 @@ import ChatPage from "@/pages/ChatPage";
 import ProjectDetail from "@/pages/ProjectDetail";
 import ChatBot from "@/components/ChatBot";
 import EnquiryReminderPopup from "@/components/EnquiryReminderPopup";
+import FeedbackPopup from "@/components/FeedbackPopup";
 import { RequireAuth } from "@/components/RequireAuth";
 
 // CRM Pages
@@ -276,6 +277,7 @@ function App() {
 
           {/* Recurring enquiry reminder — public pages only, 60-s cadence */}
           <EnquiryReminderPopup />
+          <FeedbackPopup />
           </WishlistProvider>
         </BrowserRouter>
         <Toaster

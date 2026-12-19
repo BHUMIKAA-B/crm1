@@ -80,6 +80,7 @@ except ModuleNotFoundError as exc:
 from routers.whatsapp_router import router as whatsapp_router  # WhatsApp inbound webhook
 from routers.blogs_router import router as blogs_router
 from routers.pcc_router import router as pcc_router
+from routers.showcase_router import router as showcase_router
 from services.pcc_auth import ensure_pcc_owner
 
 
@@ -189,6 +190,7 @@ app.include_router(whatsapp_router)
 
 # Private Personal & Business Command Centre
 app.include_router(pcc_router)
+app.include_router(showcase_router)
 
 
 

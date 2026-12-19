@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Users, UserCheck, Store, CheckSquare,
   FolderOpen, Building2, MapPin, MessageSquare, Bell,
   BarChart2, Settings, LogOut, Menu, X, ChevronRight,
-  XCircle, BookOpen, Landmark,
+  XCircle, BookOpen, Landmark, Images,
 } from "lucide-react";
 import DashboardHome              from "./admin/DashboardHome";
 import AdminUsers                 from "./admin/AdminUsers";
@@ -22,6 +22,7 @@ import AdminWhatsAppActivity      from "./admin/AdminWhatsAppActivity";
 import WhatsAppIcon               from "@/components/WhatsAppIcon";
 import api from "@/api/client";
 import AdminBlogs from "@/pages/admin/AdminBlogs";
+import AdminShowcase from "@/pages/admin/AdminShowcase";
 
 const NAV = [
   { id: "dashboard",     label: "Dashboard",          icon: LayoutDashboard },
@@ -40,6 +41,7 @@ const NAV = [
   { id: "whatsapp",      label: "WhatsApp Activity",   icon: WhatsAppIcon },
   { id: "brochures",     label: "Brochure Downloads",  icon: BookOpen },
   { id: "blogs",         label: "Blog Management",    icon: BookOpen },
+  { id: "showcase",      label: "Showcase & Feedback", icon: Images },
   { id: "loan-enquiries", label: "Home Loan Enquiries", icon: Landmark,    badge: "loanNew" },
   { id: "notifications", label: "Notifications",       icon: Bell,         badge: "notif" },
   { id: "reports",       label: "Reports",             icon: BarChart2 },
@@ -54,6 +56,7 @@ const TITLES = {
   "loan-enquiries": "Home Loan Enquiries",
   whatsapp: "WhatsApp Activity",
   blogs: "Blog Management",
+  showcase: "Sold Properties & Client Feedback",
   notifications: "Notifications", reports: "Reports",  settings: "Settings",
 };
 
@@ -199,6 +202,7 @@ export default function AdminDashboard() {
             {section === "rejected"        && <AdminRejectedProperties onAction={refreshStats} />}
             {section === "brochures"       && <AdminBrochureDownloads />}
             {section === "blogs"           && <AdminBlogs />}
+            {section === "showcase"        && <AdminShowcase />}
             {section === "loan-enquiries"  && <AdminHomeLoanEnquiries />}
             {section === "notifications"   && <AdminNotifications onRead={refreshStats} />}
             {section === "reports"         && <AdminReports />}
