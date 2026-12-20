@@ -2,18 +2,67 @@ import React, { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import api from "@/api/client";
 
+const DEMO_PROPERTIES = [
+  {
+    id: "demo-1",
+    title: "Sample Villa 01",
+    location: "Bengaluru - demo location",
+    property_type: "Demo villa",
+    price: "Sample price",
+    images: ["https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?w=900&auto=format&fit=crop&q=80"],
+  },
+  {
+    id: "demo-2",
+    title: "Sample Apartment 02",
+    location: "Bengaluru - demo location",
+    property_type: "Demo apartment",
+    price: "Sample price",
+    images: ["https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?w=900&auto=format&fit=crop&q=80"],
+  },
+  {
+    id: "demo-3",
+    title: "Sample Family Home 03",
+    location: "Bengaluru - demo location",
+    property_type: "Demo home",
+    price: "Sample price",
+    images: ["https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?w=900&auto=format&fit=crop&q=80"],
+  },
+  {
+    id: "demo-4",
+    title: "Sample Modern Home 04",
+    location: "Bengaluru - demo location",
+    property_type: "Demo home",
+    price: "Sample price",
+    images: ["https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=900&auto=format&fit=crop&q=80"],
+  },
+  {
+    id: "demo-5",
+    title: "Sample Townhouse 05",
+    location: "Bengaluru - demo location",
+    property_type: "Demo townhouse",
+    price: "Sample price",
+    images: ["https://images.unsplash.com/photo-1600047509807-ba8f99d2cdde?w=900&auto=format&fit=crop&q=80"],
+  },
+];
+
 export default function SoldPropertyReel() {
   const [items, setItems] = useState([]);
   const [paused, setPaused] = useState(false);
   const trackRef = useRef(null);
+  const isDemoPreview = new URLSearchParams(window.location.search).get("sold-preview") === "demo";
 
   useEffect(() => {
+    if (isDemoPreview) {
+      setItems(DEMO_PROPERTIES);
+      return undefined;
+    }
+
     let active = true;
     api.get("/sold-properties/public")
       .then(({ data }) => { if (active) setItems(Array.isArray(data) ? data : []); })
       .catch(() => { if (active) setItems([]); });
     return () => { active = false; };
-  }, []);
+  }, [isDemoPreview]);
 
   useEffect(() => {
     if (!items.length || paused) return undefined;
@@ -41,11 +90,15 @@ export default function SoldPropertyReel() {
       <div className="max-w-[80rem] mx-auto px-6 lg:px-12">
         <div className="flex items-end justify-between gap-4 mb-8">
           <div>
-            <div className="eyebrow text-vs-gold mb-3">Sold with VisitSarva</div>
+            <div className="eyebrow text-vs-gold mb-3">{isDemoPreview ? "Preview only - demo content" : "Sold with VisitSarva"}</div>
             <h2 id="sold-property-reel-heading" className="font-display text-3xl md:text-4xl font-semibold text-vs-text-primary">
-              Our Successfully Sold Properties
+              {isDemoPreview ? "Sold Property Reel Preview" : "Our Successfully Sold Properties"}
             </h2>
-            <p className="mt-3 text-vs-text-secondary">Another dream home found. Explore properties that are now sold.</p>
+            <p className="mt-3 text-vs-text-secondary">
+              {isDemoPreview
+                ? "Illustrative sample cards only - these do not represent actual properties or sales."
+                : "Another dream home found. Explore properties that are now sold."}
+            </p>
           </div>
           <div className="hidden sm:flex gap-2">
             <button type="button" onClick={() => move(-1)} className="w-10 h-10 rounded-full border border-vs-border bg-vs-card flex items-center justify-center" aria-label="Previous sold properties">
@@ -73,7 +126,9 @@ export default function SoldPropertyReel() {
                     <div className="w-full h-full bg-gradient-to-br from-slate-700 to-slate-900" />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/10 to-transparent" />
-                  <div className="absolute top-4 right-0 bg-vs-gold text-slate-950 text-xs font-black tracking-widest px-4 py-2 rounded-l-lg shadow-lg">SOLD OUT</div>
+                  <div className="absolute top-4 right-0 bg-vs-gold text-slate-950 text-xs font-black tracking-widest px-4 py-2 rounded-l-lg shadow-lg">
+                    {isDemoPreview ? "DEMO ONLY" : "SOLD OUT"}
+                  </div>
                   <div className="absolute bottom-0 left-0 right-0 p-5 text-white">
                     <h3 className="font-semibold text-lg leading-tight">{property.title}</h3>
                     <p className="text-xs text-slate-200 mt-1">{property.location}</p>
