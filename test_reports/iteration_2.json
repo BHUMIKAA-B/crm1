@@ -1,5 +1,5 @@
 {
-  "summary": "Re-tested the two fixes from iteration 1 plus regression on critical buyer/seller/property flows. Both fixes VERIFIED: (1) AdminDashboard now renders ALL four stat cards correctly — admin-stat-pending shows green-accent bg with icon + 'Pending' label + value '2'; admin-stat-published='Published 8', admin-stat-users='Users 7', admin-stat-enquiries='Enquiries 2'. (2) AI Listing Assistant now auto-populates the form on first AI turn — for prompt '3 BHK apartment in Whitefield Bangalore, 1850 sqft, asking 1.45 crore, east facing, semi-furnished, with swimming pool and gym' the title field was set to '3 BHK Apartment in Whitefield, Bangalore', category select moved to 'apartment', and description filled with 'Spacious 3 BHK east-facing apartment in Whitefield with premium amenities including swimming pool an...'. Regression: buyer login (demo.buyer) redirects to /home; /properties lists 8 verified properties; property detail page loads and the enquiry form submits without error; seller dashboard (demo.seller) loads 9 listings (8 Live, 1 Rejected). Backend not re-run per instructions (only ai_router.py prompt string changed).",
+  "summary": "Re-tested the two fixes from iteration 1 plus regression on critical buyer/seller/property flows. Both fixes VERIFIED: (1) AdminDashboard now renders ALL four stat cards correctly — admin-stat-pending shows green-accent bg with icon + 'Pending' label + value '2'; admin-stat-published='Published 8', admin-stat-users='Users 7', admin-stat-enquiries='Enquiries 2'. (2) AI Listing Assistant now auto-populates the form on first AI turn — for prompt '3 BHK apartment in Whitefield Bangalore, 1850 sqft, asking 1.45 crore, east facing, semi-furnished, with swimming pool and gym' the title field was set to '3 BHK Apartment in Whitefield, Bangalore', category select moved to 'apartment', and description filled with 'Spacious 3 BHK east-facing apartment in Whitefield with premium amenities including swimming pool an...'. Regression: buyer login (test buyer) redirects to /home; /properties lists 8 verified properties; property detail page loads and the enquiry form submits without error; seller dashboard (test seller) loads 9 listings (8 Live, 1 Rejected). Backend not re-run per instructions (only ai_router.py prompt string changed).",
   "backend_issues": {"critical": [], "minor": []},
   "frontend_issues": {
     "ui_bugs": [],
@@ -21,7 +21,7 @@
   ],
   "updated_files": [],
   "success_rate": {"backend": "100% (not re-run, no code changes)", "frontend": "100% on retested + regression flows"},
-  "test_credentials": "Admin: admin@visitsarva.in / VisitSarva@2025; Seller: demo.seller@visitsarva.in / Demo@2025; Buyer: demo.buyer@visitsarva.in / Demo@2025",
+  "test_credentials": "Integration accounts are created dynamically; credentials are not stored.",
   "seed_data_creation": "No new seed data created in this iteration. Pre-existing TEST_-prefixed listings/enquiries from iteration 1 remain in DB.",
   "retest_needed": false,
   "main_agent_can_self_test": true,

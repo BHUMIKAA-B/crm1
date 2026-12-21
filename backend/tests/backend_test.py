@@ -25,8 +25,6 @@ if not BASE_URL:
 
 API = f"{BASE_URL}/api"
 ADMIN = {"email": "admin@visitsarva.in", "password": "VisitSarva@2025"}
-SELLER = {"email": "demo.seller@visitsarva.in", "password": "Demo@2025"}
-BUYER = {"email": "demo.buyer@visitsarva.in", "password": "Demo@2025"}
 
 
 # ---------------- Fixtures ----------------
@@ -36,10 +34,32 @@ def session():
 
 
 def _login(session, creds):
-    r = session.post(f"{API}/auth/login", json=creds, timeout=30)
+    r = session.post(f"{API}/auth/login", json={"email": creds["email"], "password": creds["password"]}, timeout=30)
     assert r.status_code == 200, f"login failed for {creds['email']}: {r.status_code} {r.text}"
     data = r.json()
     return data["access_token"], data.get("refresh_token"), data["user"]
+
+
+def _register_user(session, role):
+    unique = uuid.uuid4().hex
+    credentials = {
+        "email": f"test-{role}-{unique}@example.com",
+        "password": "Test@1234",
+    }
+    response = session.post(f"{API}/auth/register", json={
+        "name": f"Test {role.title()}",
+        **credentials,
+        "phone": str(7000000000 + int(unique[:8], 16) % 2999999999),
+        "role": role,
+    }, timeout=30)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    return {
+        **credentials,
+        "token": data["access_token"],
+        "refresh": data["refresh_token"],
+        "user": data["user"],
+    }
 
 
 @pytest.fixture(scope="session")
@@ -49,15 +69,18 @@ def admin_token(session):
 
 
 @pytest.fixture(scope="session")
-def seller_token(session):
-    tok, _, _ = _login(session, SELLER)
-    return tok
+def seller_creds(session):
+    return _register_user(session, "seller")
+
+
+@pytest.fixture(scope="session")
+def seller_token(seller_creds):
+    return seller_creds["token"]
 
 
 @pytest.fixture(scope="session")
 def buyer_creds(session):
-    tok, refresh, user = _login(session, BUYER)
-    return {"token": tok, "refresh": refresh, "user": user}
+    return _register_user(session, "buyer")
 
 
 def auth_h(tok):
@@ -100,12 +123,12 @@ class TestAuth:
         assert user["role"] == "admin"
         assert tok
 
-    def test_login_seller(self, session):
-        _, _, user = _login(session, SELLER)
+    def test_login_seller(self, session, seller_creds):
+        _, _, user = _login(session, seller_creds)
         assert user["role"] == "seller"
 
-    def test_login_buyer(self, session):
-        _, _, user = _login(session, BUYER)
+    def test_login_buyer(self, session, buyer_creds):
+        _, _, user = _login(session, buyer_creds)
         assert user["role"] == "buyer"
 
     def test_login_bad_password(self, session):
@@ -116,7 +139,7 @@ class TestAuth:
     def test_me(self, session, buyer_creds):
         r = session.get(f"{API}/auth/me", headers=auth_h(buyer_creds["token"]), timeout=30)
         assert r.status_code == 200
-        assert r.json()["email"] == BUYER["email"]
+        assert r.json()["email"] == buyer_creds["email"]
 
     def test_refresh_token(self, session, buyer_creds):
         r = session.post(f"{API}/auth/refresh-token",

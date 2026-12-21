@@ -1,0 +1,8 @@
+{
+  "short_name": "CommandCentre",
+  "name": "Personal & Business Command Centre",
+  "start_url": "/personal-command-centre/dashboard",
+  "display": "standalone",
+  "theme_color": "#0A192F",
+  "background_color": "#0A192F"
+}

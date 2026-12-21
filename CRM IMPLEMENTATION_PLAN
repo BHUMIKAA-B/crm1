@@ -86,7 +86,7 @@ We will construct a new internal dashboard inside the React app, reusing the des
 - Test that duplicate lead numbers throw appropriate conflicts.
 
 ### Manual Verification
-- Seed the database with demo users for all 5 roles (`founder@visitsarva.com`, `executive@...`, etc.).
+- Configure test users for all 5 roles before exercising the verification plan.
 - Log into the UI as each role to verify dashboard visibility.
 - Walk through the entire business process manually: `Lead -> Requirement -> Property Match -> Site Visit -> Deal -> Commission`.
 - Check URL tampering (e.g., changing lead IDs in the URL) to ensure the backend blocks unauthorized access.

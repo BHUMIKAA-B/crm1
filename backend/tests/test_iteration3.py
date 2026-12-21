@@ -24,8 +24,6 @@ if not BASE_URL:
 
 API = f"{BASE_URL}/api"
 ADMIN = {"email": "admin@visitsarva.in", "password": "VisitSarva@2025"}
-SELLER = {"email": "demo.seller@visitsarva.in", "password": "Demo@2025"}
-BUYER = {"email": "demo.buyer@visitsarva.in", "password": "Demo@2025"}
 
 
 # -------- Fixtures --------
@@ -35,7 +33,20 @@ def s():
 
 
 def _login(s, creds):
-    r = s.post(f"{API}/auth/login", json=creds, timeout=30)
+    r = s.post(f"{API}/auth/login", json={"email": creds["email"], "password": creds["password"]}, timeout=30)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _register_user(s, role):
+    unique = uuid.uuid4().hex
+    r = s.post(f"{API}/auth/register", json={
+        "name": f"Test {role.title()}",
+        "email": f"test-{role}-{unique}@example.com",
+        "phone": str(7000000000 + int(unique[:8], 16) % 2999999999),
+        "password": "Test@1234",
+        "role": role,
+    }, timeout=30)
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -47,13 +58,13 @@ def admin_tok(s):
 
 @pytest.fixture(scope="module")
 def seller_data(s):
-    d = _login(s, SELLER)
+    d = _register_user(s, "seller")
     return {"tok": d["access_token"], "user": d["user"]}
 
 
 @pytest.fixture(scope="module")
 def buyer_tok(s):
-    return _login(s, BUYER)["access_token"]
+    return _register_user(s, "buyer")["access_token"]
 
 
 def H(tok):

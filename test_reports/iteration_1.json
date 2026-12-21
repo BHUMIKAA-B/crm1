@@ -33,7 +33,7 @@
     "/app/backend/tests/__init__.py"
   ],
   "success_rate": {"backend": "100%", "frontend": "~92%"},
-  "test_credentials": "Admin: admin@visitsarva.in / VisitSarva@2025; Seller: demo.seller@visitsarva.in / Demo@2025; Buyer: demo.buyer@visitsarva.in / Demo@2025 (all from /app/memory/test_credentials.md).",
+  "test_credentials": "Integration accounts are created dynamically; credentials are not stored.",
   "seed_data_creation": "Tests created multiple TEST_-prefixed listings (verified/rejected/pending) via seller account and a few TEST_ enquiries/services. They remain in DB intentionally so the next agent has fixtures. AI assistant flow also created one fresh pending listing that was auto-approved during the admin test (now published).",
   "retest_needed": true,
   "main_agent_can_self_test": true,

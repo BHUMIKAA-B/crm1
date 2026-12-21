@@ -15,7 +15,7 @@ Visit Sarva is a dual-platform application:
 ## Setup & Development
 1. Configure `.env` in `backend/` using `.env.example`.
 2. Start MongoDB locally (port 27017).
-3. Run `python backend/crm_seed.py` in the root directory to generate demo employees, properties, and leads.
+3. Run `python backend/crm_seed.py` in the root directory to initialize employee accounts and team hierarchy.
 4. Start backend: `fastapi run backend/server.py` (or uvicorn).
 5. Start frontend: `yarn start` or `npm start` in the `frontend/` directory.
 

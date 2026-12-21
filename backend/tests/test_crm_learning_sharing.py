@@ -43,7 +43,7 @@ class TestFileValidationRules:
     def test_detect_content_type_video(self):
         assert detect_content_type("video/mp4", "training.mp4") == "video"
         assert detect_content_type("video/webm", "video.webm") == "video"
-        assert detect_content_type("video/quicktime", "demo.mov") == "video"
+        assert detect_content_type("video/quicktime", "clip.mov") == "video"
 
     def test_detect_content_type_image(self):
         assert detect_content_type("image/jpeg", "diagram.jpg") == "image"

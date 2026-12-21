@@ -26,7 +26,7 @@
     "/app/backend/tests/test_iteration3.py (new file - 22 tests)"
   ],
   "success_rate": { "backend": "100% (52/52)", "frontend": "100% on tested flows" },
-  "test_credentials": "Admin: admin@visitsarva.in / VisitSarva@2025; Seller: demo.seller@visitsarva.in / Demo@2025; Buyer: demo.buyer@visitsarva.in / Demo@2025",
+  "test_credentials": "Integration accounts are created dynamically; credentials are not stored.",
   "seed_data_creation": "Multiple TEST_-prefixed listings, construction enquiries (request_type='construction'), valuation requests (request_type='property_valuation'), and a project doc were created and most cleaned up during testing. Hero document was modified via PUT to 'TEST_Headline_9e57c9.' and 'TEST sub' — main agent may want to re-run seed or PUT a clean hero before showing the app to stakeholders.",
   "retest_needed": false,
   "main_agent_can_self_test": true,

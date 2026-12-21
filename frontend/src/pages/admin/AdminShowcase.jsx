@@ -39,21 +39,47 @@ export default function AdminShowcase() {
   useEffect(() => { load(); }, []);
 
   const uploadPropertyImage = async (event) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const form = new FormData();
-    form.append("file", file);
+    const files = Array.from(event.target.files || []);
+    if (!files.length) return;
+    const existingCount = editingProperty.images?.length || 0;
+    if (existingCount + files.length > 20) {
+      toast.error("A sold property can have up to 20 photographs");
+      event.target.value = "";
+      return;
+    }
+
+    const uploaded = [];
+    const failures = [];
     try {
-      const { data } = await api.post("/admin/sold-property-images", form, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
-      setEditingProperty((current) => ({
-        ...current,
-        images: [...(current.images || []).filter(Boolean), data.url].slice(0, 20),
-      }));
-      toast.success("Property image uploaded");
-    } catch (error) {
-      toast.error(error?.response?.data?.detail || "Image upload failed");
+      for (const file of files) {
+        if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+          failures.push(`${file.name}: use JPEG, PNG, or WebP`);
+          continue;
+        }
+        if (file.size > 8 * 1024 * 1024) {
+          failures.push(`${file.name}: maximum size is 8 MB`);
+          continue;
+        }
+        const form = new FormData();
+        form.append("file", file);
+        try {
+          const { data } = await api.post("/admin/sold-property-images", form, {
+            headers: { "Content-Type": "multipart/form-data" },
+          });
+          uploaded.push(data.url);
+        } catch (error) {
+          failures.push(error?.response?.data?.detail || `${file.name}: image upload failed`);
+        }
+      }
+
+      if (uploaded.length) {
+        setEditingProperty((current) => ({
+          ...current,
+          images: [...(current.images || []).filter(Boolean), ...uploaded],
+        }));
+      }
+      if (failures.length) toast.error(failures.join(". "));
+      if (uploaded.length) toast.success(`${uploaded.length} property photograph${uploaded.length === 1 ? "" : "s"} uploaded`);
     } finally {
       event.target.value = "";
     }
@@ -151,8 +177,8 @@ export default function AdminShowcase() {
           <input type="number" className="input-field" placeholder="Display order" value={editingProperty.display_order} onChange={(e) => setEditingProperty({ ...editingProperty, display_order: Number(e.target.value) })} />
           <textarea className="input-field lg:col-span-2 min-h-24" placeholder="Description (optional)" value={editingProperty.description} onChange={(e) => setEditingProperty({ ...editingProperty, description: e.target.value })} />
           <label className="lg:col-span-2 rounded-xl border border-vs-border p-4 flex items-center justify-between gap-3">
-            <span className="text-sm text-vs-text-secondary">Property images</span>
-            <span className="btn-secondary inline-flex items-center gap-2 cursor-pointer"><Upload size={15} /> Upload image<input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={uploadPropertyImage} /></span>
+            <span className="text-sm text-vs-text-secondary">Property photographs</span>
+            <span className="btn-secondary inline-flex items-center gap-2 cursor-pointer"><Upload size={15} /> Upload photographs<input type="file" accept="image/jpeg,image/png,image/webp" multiple className="hidden" onChange={uploadPropertyImage} /></span>
           </label>
           {editingProperty.images?.length > 0 && (
             <div className="lg:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -201,7 +227,7 @@ export default function AdminShowcase() {
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
-          <h1 className="text-xl font-semibold">Website Showcase</h1>
+          <h1 className="text-xl font-semibold">{tab === "sold" ? "Sold Property Management" : "Client Feedback Management"}</h1>
           <p className="text-sm text-vs-text-secondary mt-1">Manage sold properties and approved client feedback.</p>
         </div>
         <button className="btn-primary inline-flex items-center gap-2" onClick={() => tab === "sold" ? setEditingProperty({ ...EMPTY_PROPERTY }) : setEditingFeedback({ ...EMPTY_FEEDBACK })}>

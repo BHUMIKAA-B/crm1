@@ -19,7 +19,7 @@
   ],
   "updated_files": [],
   "success_rate": { "backend": "n/a (not re-tested per request)", "frontend": "100% (all 11 scenarios)" },
-  "test_credentials": "Seller: demo.seller@visitsarva.in / Demo@2025",
+  "test_credentials": "Integration accounts are created dynamically; credentials are not stored.",
   "seed_data_creation": "Created one new seller listing 'Test 3 BHK Whitefield Apartment' (₹1.45 Cr, 1850 sqft, Bangalore, pin ~12.97215/77.59449, category=apartment) via the wizard. Status: pending review on seller dashboard. Main agent may want to either delete it or have admin verify it for cleanliness.",
   "retest_needed": false,
   "main_agent_can_self_test": true,

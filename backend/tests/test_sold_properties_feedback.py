@@ -16,8 +16,11 @@ os.environ.setdefault("JWT_SECRET", "test-showcase-jwt-secret")
 
 import auth as auth_utils
 import db
+from mock_db import AsyncDatabaseMock
 from server import app
 
+db._db = AsyncDatabaseMock("showcase-tests")
+db._client = None
 client = TestClient(app)
 
 
@@ -59,6 +62,12 @@ def test_sold_properties_admin_public_and_security():
     image_url = upload.json()["url"]
     image = client.get(image_url)
     assert image.status_code == 200
+    invalid_upload = client.post(
+        "/api/admin/sold-property-images",
+        headers=_headers(),
+        files={"file": ("not-an-image.png", b"<html>not an image</html>", "image/png")},
+    )
+    assert invalid_upload.status_code == 400
 
     headers = _headers()
     created = client.post(
@@ -80,11 +89,32 @@ def test_sold_properties_admin_public_and_security():
     public_items = client.get("/api/sold-properties/public").json()
     assert len(public_items) == 1
     assert public_items[0]["title"] == "Greenwood Villa"
+    assert "created_by" not in public_items[0]
+    assert public_items[0]["images"] == [image_url]
+
+    updated = client.put(
+        f"/api/admin/sold-properties/{property_id}",
+        headers=headers,
+        json={
+            "title": "  Greenwood Villa Updated  ",
+            "location": "Whitefield, Bengaluru",
+            "property_type": "Villa",
+            "price": "₹2.7 Cr",
+            "images": [],
+            "sold_date": "2026-12-01",
+            "is_active": True,
+            "display_order": 2,
+        },
+    )
+    assert updated.status_code == 200
+    refreshed = client.get("/api/sold-properties/public").json()[0]
+    assert refreshed["title"] == "Greenwood Villa Updated"
+    assert refreshed["images"] == []
 
     duplicate = client.post(
         "/api/admin/sold-properties",
         headers=headers,
-        json={"title": "Greenwood Villa", "location": "Whitefield, Bengaluru", "is_active": True},
+        json={"title": "Greenwood Villa Updated", "location": "Whitefield, Bengaluru", "is_active": True},
     )
     assert duplicate.status_code == 409
 
@@ -101,9 +131,20 @@ def test_sold_properties_admin_public_and_security():
     assert client.get("/api/sold-properties/public").json() == []
 
 
-def test_feedback_admin_public_rotation_and_security():
+def test_feedback_admin_public_rotation_and_security(monkeypatch):
     _clean()
     headers = _headers()
+    from routers import showcase_router
+
+    shuffle_count = 0
+
+    def rotate(items):
+        nonlocal shuffle_count
+        shuffle_count += 1
+        offset = shuffle_count % len(items)
+        items[:] = items[offset:] + items[:offset]
+
+    monkeypatch.setattr(showcase_router.random, "shuffle", rotate)
 
     for index in range(5):
         created = client.post(
@@ -122,6 +163,13 @@ def test_feedback_admin_public_rotation_and_security():
         )
         assert created.status_code == 200
 
+    public_items = client.get("/api/feedback/public?limit=10").json()
+    assert len(public_items) == 5
+    assert all(set(item) <= {"id", "client_name", "message", "rating", "location", "service_category"} for item in public_items)
+
+    rotated = client.get("/api/feedback/public?limit=10").json()
+    assert len(rotated) == 5
+    assert {item["id"] for item in public_items[:3]} != {item["id"] for item in rotated[:3]}
     public_items = client.get("/api/feedback/public?limit=3").json()
     assert len(public_items) == 3
     assert len({item["id"] for item in public_items}) == 3
@@ -134,6 +182,32 @@ def test_feedback_admin_public_rotation_and_security():
 
     listed = client.get("/api/admin/feedback", headers=headers).json()
     feedback_id = listed[0]["id"]
+    edited = client.put(
+        f"/api/admin/feedback/{feedback_id}",
+        headers=headers,
+        json={
+            "client_name": "Updated client display name",
+            "message": "Updated approved feedback",
+            "rating": 4,
+            "location": "Bengaluru",
+            "service_category": "Property purchase",
+            "display_order": 0,
+            "is_active": True,
+            "is_approved": True,
+        },
+    )
+    assert edited.status_code == 200
+    assert edited.json()["message"] == "Updated approved feedback"
+
+    duplicate = client.post(
+        "/api/admin/feedback",
+        headers=headers,
+        json={
+            "client_name": "Updated client display name",
+            "message": "Updated approved feedback",
+        },
+    )
+    assert duplicate.status_code == 409
 
     unapproved = client.patch(
         f"/api/admin/feedback/{feedback_id}/status",
@@ -145,5 +219,32 @@ def test_feedback_admin_public_rotation_and_security():
     public_ids = {item["id"] for item in client.get("/api/feedback/public?limit=3").json()}
     assert feedback_id not in public_ids
 
+    for record in listed[1:4]:
+        deactivated = client.patch(
+            f"/api/admin/feedback/{record['id']}/status",
+            headers=headers,
+            json={"is_active": False},
+        )
+        assert deactivated.status_code == 200
+    assert client.get("/api/feedback/public?limit=3").json() == []
+
     deleted = client.delete(f"/api/admin/feedback/{feedback_id}", headers=headers)
     assert deleted.status_code == 200
+
+    fewer_than_three = db.get_db()["client_feedback"]
+    asyncio.run(fewer_than_three.delete_many({"is_approved": True}))
+    assert client.get("/api/feedback/public?limit=3").json() == []
+
+
+def test_startup_does_not_seed_customer_transactions_or_testimonials():
+    async def counts():
+        return [
+            await db.customers().count_documents({}),
+            await db.leads().count_documents({}),
+            await db.deals().count_documents({}),
+            await db.site_visits().count_documents({}),
+            await db.get_db()["client_feedback"].count_documents({}),
+            await db.get_db()["sold_properties"].count_documents({}),
+        ]
+
+    assert asyncio.run(counts()) == [0, 0, 0, 0, 0, 0]

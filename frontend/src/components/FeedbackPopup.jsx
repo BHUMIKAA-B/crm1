@@ -19,6 +19,8 @@ export default function FeedbackPopup() {
   const [items, setItems] = useState([]);
   const openRef = useRef(false);
   const timeoutRef = useRef(null);
+  const closeButtonRef = useRef(null);
+  const dialogRef = useRef(null);
 
   const dismiss = useCallback(() => {
     openRef.current = false;
@@ -27,7 +29,11 @@ export default function FeedbackPopup() {
   }, []);
 
   useEffect(() => {
-    if (blocked(location.pathname)) return undefined;
+    if (blocked(location.pathname)) {
+      openRef.current = false;
+      setOpen(false);
+      return undefined;
+    }
     let dismissed = false;
     let appeared = false;
     try {
@@ -36,48 +42,121 @@ export default function FeedbackPopup() {
     } catch {}
     if (dismissed || appeared) return undefined;
 
-    timeoutRef.current = window.setTimeout(async () => {
-      if (openRef.current || document.hidden) return;
+    let active = true;
+    let waitingForModal = false;
+    const scheduleAttempt = (delay) => {
+      if (active) timeoutRef.current = window.setTimeout(showPopup, delay);
+    };
+    const showPopup = async () => {
+      if (!active || openRef.current) return;
+      if (document.hidden) {
+        waitingForModal = true;
+        scheduleAttempt(5000);
+        return;
+      }
       const otherModal = document.querySelector('[role="dialog"][aria-modal="true"]');
-      if (otherModal) return;
+      if (otherModal) {
+        waitingForModal = true;
+        scheduleAttempt(3000);
+        return;
+      }
+      waitingForModal = false;
       try {
-        const { data } = await api.get("/feedback/public?limit=3");
-        if (!Array.isArray(data) || data.length < 3) return;
+        const { data } = await api.get("/feedback/public?limit=10");
+        if (!active) return;
+        if (!Array.isArray(data) || data.length < 3) {
+          scheduleAttempt(60000);
+          return;
+        }
 
         let last = "";
         try { last = sessionStorage.getItem(COMBINATION_KEY) || ""; } catch {}
-        let selected = data.slice(0, 3);
-        if (selected.map((item) => item.id).join("|") === last) {
-          selected = data.slice().reverse().slice(0, 3);
+        const eligible = data.filter((item) => (
+          item?.id && item.client_name?.trim() && item.message?.trim()
+        ));
+        const selected = eligible.slice(0, 3);
+        if (selected.length < 3) {
+          scheduleAttempt(60000);
+          return;
+        }
+        const combination = selected.map((item) => item.id).sort().join("|");
+        if (combination === last && eligible.length > 3) {
+          selected.push(eligible.find((item) => !selected.some((current) => current.id === item.id)));
+          selected.shift();
         }
         const uniqueIds = new Set(selected.map((item) => item.id));
-        if (uniqueIds.size < 3) return;
+        if (selected.length !== 3 || uniqueIds.size !== 3) {
+          scheduleAttempt(60000);
+          return;
+        }
 
-        try { sessionStorage.setItem(COMBINATION_KEY, selected.map((item) => item.id).join("|")); } catch {}
+        try { sessionStorage.setItem(COMBINATION_KEY, selected.map((item) => item.id).sort().join("|")); } catch {}
         setItems(selected);
         try { sessionStorage.setItem(SESSION_APPEARED, "1"); } catch {}
         openRef.current = true;
         setOpen(true);
-      } catch {}
-    }, 90000);
+      } catch (error) {
+        console.error("Could not load client feedback", error);
+        scheduleAttempt(60000);
+      }
+    };
+
+    scheduleAttempt(90000);
+    const handleVisibilityChange = () => {
+      if (waitingForModal && !document.hidden) {
+        window.clearTimeout(timeoutRef.current);
+        waitingForModal = false;
+        showPopup();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       if (timeoutRef.current) window.clearTimeout(timeoutRef.current);
     };
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    closeButtonRef.current?.focus();
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") {
+        dismiss();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = dialogRef.current?.querySelectorAll(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      );
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open, dismiss]);
 
   if (!open) return null;
 
   return ReactDOM.createPortal(
     <div className="fixed inset-0 z-[9980] flex items-end justify-center p-3 sm:items-center" role="dialog" aria-modal="true" aria-label="Client feedback" onMouseDown={(event) => { if (event.target === event.currentTarget) dismiss(); }}>
       <div className="absolute inset-0 bg-slate-950/55 backdrop-blur-[2px]" />
-      <div className="relative w-full max-w-5xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-2xl border border-vs-border bg-vs-card shadow-2xl p-5 sm:p-7" style={{ animation: "vsFeedbackEnter 0.28s cubic-bezier(.22,1,.36,1) both" }}>
+      <div ref={dialogRef} className="relative w-full max-w-5xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-2xl border border-vs-border bg-vs-card shadow-2xl p-5 sm:p-7" style={{ animation: "vsFeedbackEnter 0.28s cubic-bezier(.22,1,.36,1) both" }}>
         <div className="flex items-start justify-between gap-4 mb-5">
           <div>
             <div className="eyebrow text-vs-gold mb-2">What clients say</div>
             <h2 className="font-display text-xl sm:text-2xl font-semibold text-vs-text-primary">Trusted by VisitSarva clients</h2>
           </div>
-          <button type="button" onClick={dismiss} className="shrink-0 p-2 rounded-lg border border-vs-border text-vs-text-secondary hover:text-vs-text-primary" aria-label="Close client feedback">
+          <button ref={closeButtonRef} type="button" onClick={dismiss} className="shrink-0 p-2 rounded-lg border border-vs-border text-vs-text-secondary hover:text-vs-text-primary" aria-label="Close client feedback">
             <X size={18} />
           </button>
         </div>
