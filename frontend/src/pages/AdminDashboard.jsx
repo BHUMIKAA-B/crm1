@@ -41,7 +41,7 @@ const NAV = [
   { id: "whatsapp",      label: "WhatsApp Activity",   icon: WhatsAppIcon },
   { id: "brochures",     label: "Brochure Downloads",  icon: BookOpen },
   { id: "blogs",         label: "Blog Management",    icon: BookOpen },
-  { id: "showcase",      label: "Sold Property Management", icon: Images },
+  { id: "showcase",      label: "Sold Out Properties Management", icon: Images },
   { id: "loan-enquiries", label: "Home Loan Enquiries", icon: Landmark,    badge: "loanNew" },
   { id: "notifications", label: "Notifications",       icon: Bell,         badge: "notif" },
   { id: "reports",       label: "Reports",             icon: BarChart2 },
@@ -56,7 +56,7 @@ const TITLES = {
   "loan-enquiries": "Home Loan Enquiries",
   whatsapp: "WhatsApp Activity",
   blogs: "Blog Management",
-  showcase: "Sold Property Management",
+  showcase: "Sold Out Properties Management",
   notifications: "Notifications", reports: "Reports",  settings: "Settings",
 };
 

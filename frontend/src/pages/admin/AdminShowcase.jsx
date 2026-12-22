@@ -4,8 +4,9 @@ import api from "@/api/client";
 import toast from "react-hot-toast";
 
 const EMPTY_PROPERTY = {
-  title: "", description: "", location: "", property_type: "",
-  price: "", images: [], sold_date: "", display_order: 0, is_active: true,
+  title: "", description: "", location: "", property_id: "",
+  property_type: "", price: "", images: [], video_url: "",
+  sold_date: "", display_order: 0, is_active: true,
 };
 const EMPTY_FEEDBACK = {
   client_name: "", message: "", rating: 5, location: "",
@@ -15,6 +16,7 @@ const EMPTY_FEEDBACK = {
 export default function AdminShowcase() {
   const [tab, setTab] = useState("sold");
   const [properties, setProperties] = useState([]);
+  const [existingSoldProperties, setExistingSoldProperties] = useState([]);
   const [feedback, setFeedback] = useState([]);
   const [loading, setLoading] = useState(true);
   const [editingProperty, setEditingProperty] = useState(null);
@@ -23,12 +25,16 @@ export default function AdminShowcase() {
   const load = async () => {
     setLoading(true);
     try {
-      const [propertyRes, feedbackRes] = await Promise.all([
+      const [propertyRes, feedbackRes, existingRes] = await Promise.all([
         api.get("/admin/sold-properties"),
         api.get("/admin/feedback"),
+        api.get("/admin/properties", { params: { status: "sold" } }),
       ]);
       setProperties(propertyRes.data || []);
       setFeedback(feedbackRes.data || []);
+      setExistingSoldProperties((existingRes.data || []).filter(
+        (property) => property.status === "sold" && property.is_active !== false
+      ));
     } catch (error) {
       toast.error(error?.response?.data?.detail || "Could not load showcase records");
     } finally {
@@ -85,9 +91,81 @@ export default function AdminShowcase() {
     }
   };
 
+  const uploadPropertyVideo = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!["video/mp4", "video/webm", "video/quicktime"].includes(file.type)) {
+      toast.error("Upload an MP4, WebM, or QuickTime video");
+      event.target.value = "";
+      return;
+    }
+    if (file.size > 100 * 1024 * 1024) {
+      toast.error("Maximum video size is 100 MB");
+      event.target.value = "";
+      return;
+    }
+    let uploadId;
+    const uploadToast = toast.loading("Uploading video…");
+    try {
+      const { data: session } = await api.post("/admin/sold-property-videos/uploads", {
+        filename: file.name,
+        content_type: file.type,
+        size: file.size,
+      });
+      uploadId = session.upload_id;
+      for (let index = 0; index < session.chunk_count; index += 1) {
+        const start = index * session.chunk_size;
+        const chunk = file.slice(start, Math.min(start + session.chunk_size, file.size));
+        await api.put(`/admin/sold-property-videos/uploads/${uploadId}/chunks/${index}`, chunk, {
+          headers: { "Content-Type": "application/octet-stream" },
+        });
+      }
+      const { data } = await api.post(`/admin/sold-property-videos/uploads/${uploadId}/complete`);
+      setEditingProperty((current) => ({ ...current, video_url: data.url }));
+      toast.success("Sold-out property video uploaded", { id: uploadToast });
+    } catch (error) {
+      if (uploadId) {
+        try {
+          await api.delete(`/admin/sold-property-videos/uploads/${uploadId}`);
+        } catch (cleanupError) {
+          console.error("Could not clear the failed sold-property video upload", cleanupError);
+        }
+      }
+      toast.error(error?.response?.data?.detail || "Could not upload video", { id: uploadToast });
+    } finally {
+      event.target.value = "";
+    }
+  };
+
+  const selectExistingProperty = (propertyId) => {
+    const existing = existingSoldProperties.find((property) => property.id === propertyId);
+    if (!existing) {
+      setEditingProperty((current) => ({ ...current, property_id: "" }));
+      return;
+    }
+    const location = existing.location || {};
+    setEditingProperty((current) => ({
+      ...current,
+      property_id: existing.id,
+      title: existing.title || current.title,
+      location: typeof location === "string"
+        ? location
+        : [location.address, location.city, location.state].filter(Boolean).join(", "),
+      property_type: existing.category || current.property_type,
+      price: existing.price == null ? current.price : String(existing.price),
+      images: (existing.images || [])
+        .map((image) => (typeof image === "string" ? image : image?.url))
+        .filter(Boolean),
+    }));
+  };
+
   const saveProperty = async () => {
     if (!editingProperty?.title?.trim() || !editingProperty?.location?.trim()) {
       toast.error("Title and location are required");
+      return;
+    }
+    if (!editingProperty.video_url && !editingProperty.images?.length) {
+      toast.error("Upload a property video or at least one property photograph");
       return;
     }
     try {
@@ -165,10 +243,16 @@ export default function AdminShowcase() {
     return (
       <div>
         <div className="flex items-center justify-between mb-5">
-          <h1 className="text-xl font-semibold">{editingProperty.id ? "Edit sold property" : "Add sold property"}</h1>
+          <h1 className="text-xl font-semibold">{editingProperty.id ? "Edit sold-out reel" : "Add sold-out reel"}</h1>
           <button className="text-sm text-vs-text-secondary" onClick={() => setEditingProperty(null)}>Back</button>
         </div>
         <div className="grid lg:grid-cols-2 gap-4">
+          <select className="input-field lg:col-span-2" value={editingProperty.property_id || ""} onChange={(e) => selectExistingProperty(e.target.value)}>
+            <option value="">Create a reel entry without linking a property record</option>
+            {existingSoldProperties.map((property) => (
+              <option key={property.id} value={property.id}>{property.title} — {[property.location?.city, property.location?.state].filter(Boolean).join(", ")}</option>
+            ))}
+          </select>
           <input className="input-field" placeholder="Property title *" value={editingProperty.title} onChange={(e) => setEditingProperty({ ...editingProperty, title: e.target.value })} />
           <input className="input-field" placeholder="Location *" value={editingProperty.location} onChange={(e) => setEditingProperty({ ...editingProperty, location: e.target.value })} />
           <input className="input-field" placeholder="Property type" value={editingProperty.property_type} onChange={(e) => setEditingProperty({ ...editingProperty, property_type: e.target.value })} />
@@ -190,6 +274,16 @@ export default function AdminShowcase() {
               ))}
             </div>
           )}
+          <label className="lg:col-span-2 rounded-xl border border-vs-border p-4 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-sm text-vs-text-secondary">Vertical property video (MP4, WebM, or QuickTime; max 100 MB)</span>
+            <span className="btn-secondary inline-flex items-center gap-2 cursor-pointer"><Upload size={15} /> Upload video<input type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={uploadPropertyVideo} /></span>
+            {editingProperty.video_url && (
+              <div className="flex w-full items-center justify-between gap-3 rounded-lg bg-vs-surface p-3 text-sm">
+                <span className="truncate">Video uploaded</span>
+                <button type="button" className="text-red-500" onClick={() => setEditingProperty({ ...editingProperty, video_url: "" })} aria-label="Remove video">Remove</button>
+              </div>
+            )}
+          </label>
           <label className="lg:col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={editingProperty.is_active} onChange={(e) => setEditingProperty({ ...editingProperty, is_active: e.target.checked })} /> Active / visible publicly</label>
           <div className="lg:col-span-2 flex gap-3"><button className="btn-primary" onClick={saveProperty}>Save Changes</button><button className="btn-outline" onClick={() => setEditingProperty(null)}>Cancel</button></div>
         </div>
@@ -227,15 +321,15 @@ export default function AdminShowcase() {
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
-          <h1 className="text-xl font-semibold">{tab === "sold" ? "Sold Property Management" : "Client Feedback Management"}</h1>
-          <p className="text-sm text-vs-text-secondary mt-1">Manage sold properties and approved client feedback.</p>
+          <h1 className="text-xl font-semibold">{tab === "sold" ? "Sold Out Properties Management" : "Client Feedback Management"}</h1>
+          <p className="text-sm text-vs-text-secondary mt-1">Manage sold-out reel content and approved client feedback.</p>
         </div>
         <button className="btn-primary inline-flex items-center gap-2" onClick={() => tab === "sold" ? setEditingProperty({ ...EMPTY_PROPERTY }) : setEditingFeedback({ ...EMPTY_FEEDBACK })}>
-          <Plus size={16} /> {tab === "sold" ? "Add Sold Property" : "Add Feedback"}
+          <Plus size={16} /> {tab === "sold" ? "Add Sold-Out Reel" : "Add Feedback"}
         </button>
       </div>
       <div className="flex gap-2 mb-5">
-        <button className={`px-4 py-2 rounded-lg text-sm ${tab === "sold" ? "bg-vs-gold text-slate-950" : "border border-vs-border"}`} onClick={() => setTab("sold")}>Sold Properties</button>
+        <button className={`px-4 py-2 rounded-lg text-sm ${tab === "sold" ? "bg-vs-gold text-slate-950" : "border border-vs-border"}`} onClick={() => setTab("sold")}>Sold-Out Reel</button>
         <button className={`px-4 py-2 rounded-lg text-sm ${tab === "feedback" ? "bg-vs-gold text-slate-950" : "border border-vs-border"}`} onClick={() => setTab("feedback")}>Client Feedback</button>
       </div>
 
@@ -243,9 +337,11 @@ export default function AdminShowcase() {
         <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
           {properties.map((property) => (
             <article key={property.id} className="card p-4">
-              {property.images?.[0] && <img src={property.images[0]} alt="" className="w-full h-36 object-cover rounded-lg mb-3" />}
+              {property.video_url
+                ? <video src={property.video_url} poster={property.images?.[0]} controls muted playsInline className="w-full h-36 object-cover rounded-lg mb-3" />
+                : property.images?.[0] && <img src={property.images[0]} alt="" className="w-full h-36 object-cover rounded-lg mb-3" />}
               <div className="flex justify-between gap-3"><h2 className="font-semibold">{property.title}</h2><span className={`text-xs ${property.is_active ? "text-emerald-500" : "text-vs-text-muted"}`}>{property.is_active ? "Active" : "Inactive"}</span></div>
-              <div className="text-xs text-vs-text-secondary mt-1">{property.location} · {property.property_type || "Property"}</div>
+              <div className="text-xs text-vs-text-secondary mt-1">{property.location} · {property.property_type || "Property"}{property.property_id ? " · Linked property" : ""}</div>
               <div className="flex justify-end gap-1 mt-4">
                 <button title="Edit" onClick={() => setEditingProperty({ ...property })} className="p-2 text-vs-gold"><Pencil size={15} /></button>
                 <button title={property.is_active ? "Deactivate" : "Activate"} onClick={() => toggleProperty(property)} className="px-2 text-xs border border-vs-border rounded-lg">{property.is_active ? "Deactivate" : "Activate"}</button>

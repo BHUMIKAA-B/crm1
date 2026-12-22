@@ -221,6 +221,21 @@ async def all_properties(
     )
 
 
+@router.patch("/properties/{pid}/status")
+async def set_property_status(pid: str, body: dict, admin: dict = Depends(_admin)):
+    status = body.get("status")
+    if status not in {"published", "sold"}:
+        raise HTTPException(status_code=400, detail="Status must be published or sold")
+    result = await db.properties().update_one(
+        {"id": pid},
+        {"$set": {"status": status, "updated_at": now_iso()}},
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Property not found")
+    await _log(admin["id"], "Updated property availability", f"{pid}: {status}")
+    return {"ok": True, "status": status}
+
+
 @router.put("/properties/{pid}/verify")
 async def verify_property(pid: str, payload: VerifyDecision, admin: dict = Depends(_admin)):
     res = await db.properties().update_one(

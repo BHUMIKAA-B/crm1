@@ -16,7 +16,8 @@ import SectorShowcase from "@/components/SectorShowcase";
 import ValuationModal from "@/components/ValuationModal";
 import DocumentsDonutChart from "@/components/DocumentsDonutChart";
 import VisitSarvaServices from "@/components/VisitSarvaServices";
-import SoldPropertyReel from "@/components/SoldPropertyReel";
+import LiveProperties from "@/components/LiveProperties";
+import SoldOutPropertyReel from "@/components/SoldOutPropertyReel";
 import api from "@/api/client";
 import { PROPERTY_CATEGORIES } from "@/utils/format";
 import { applyAccentColor } from "@/lib/theme";
@@ -263,7 +264,8 @@ const Landing = () => {
         </div>
       </section>
       <TopRatedCarousel items={featured} />
-      <SoldPropertyReel />
+      <LiveProperties />
+      <SoldOutPropertyReel />
 
       <ValuationModal open={valuationOpen} onClose={() => setValuationOpen(false)} />
 

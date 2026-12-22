@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import random
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from bson import ObjectId
 from bson.errors import InvalidId
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Header, Request, Response
 from gridfs.errors import NoFile
 from motor.motor_asyncio import AsyncIOMotorGridFSBucket
 from pydantic import BaseModel, Field, StrictBool, field_validator
@@ -18,15 +19,20 @@ from models import new_id, now_iso
 router = APIRouter(prefix="/api", tags=["showcase"])
 
 admin_guard = auth_utils.require_roles("admin")
+VIDEO_MAX_BYTES = 100 * 1024 * 1024
+VIDEO_CHUNK_BYTES = 3 * 1024 * 1024
+VIDEO_CONTENT_TYPES = {"video/mp4", "video/webm", "video/quicktime"}
 
 
 class SoldPropertyIn(BaseModel):
     title: str = Field(min_length=1, max_length=180)
     description: str = Field(default="", max_length=3000)
     location: str = Field(min_length=1, max_length=300)
+    property_id: Optional[str] = Field(default=None, max_length=100)
     property_type: str = Field(default="", max_length=100)
     price: str = Field(default="", max_length=100)
     images: list[str] = Field(default_factory=list, max_length=20)
+    video_url: Optional[str] = Field(default=None, max_length=500)
     sold_date: str = Field(default="", max_length=20)
     display_order: int = Field(default=0, ge=0, le=100000)
     is_active: bool = True
@@ -48,6 +54,19 @@ class SoldPropertyIn(BaseModel):
     @classmethod
     def clean_images(cls, images: list[str]) -> list[str]:
         return list(dict.fromkeys(image.strip() for image in images if image.strip()))
+
+    @field_validator("property_id")
+    @classmethod
+    def clean_property_id(cls, value: Optional[str]) -> Optional[str]:
+        return value.strip() if value and value.strip() else None
+
+    @field_validator("video_url")
+    @classmethod
+    def validate_video_url(cls, value: Optional[str]) -> Optional[str]:
+        cleaned = value.strip() if value and value.strip() else None
+        if cleaned and not cleaned.startswith("/api/sold-property-videos/"):
+            raise ValueError("Video must use the sold-property video upload endpoint")
+        return cleaned
 
 
 class FeedbackIn(BaseModel):
@@ -78,6 +97,12 @@ class ActiveUpdate(BaseModel):
     is_active: StrictBool
 
 
+class VideoUploadStart(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    content_type: str
+    size: int = Field(gt=0, le=VIDEO_MAX_BYTES)
+
+
 class FeedbackStatusUpdate(BaseModel):
     is_active: Optional[StrictBool] = None
     is_approved: Optional[StrictBool] = None
@@ -92,29 +117,128 @@ def _matches_image_type(contents: bytes, content_type: str) -> bool:
     return signatures.get(content_type, False)
 
 
+def _property_location(value) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if not isinstance(value, dict):
+        return ""
+    return ", ".join(filter(None, [
+        value.get("address", ""),
+        value.get("city", ""),
+        value.get("state", ""),
+    ]))
+
+
+def _property_images(images) -> list[str]:
+    if not isinstance(images, list):
+        return []
+    result = []
+    for image in images:
+        url = image.get("url") if isinstance(image, dict) else image
+        if isinstance(url, str) and url.strip():
+            result.append(url.strip())
+    return result
+
+
+def _matches_video_type(contents: bytes, content_type: str) -> bool:
+    return (
+        content_type in {"video/mp4", "video/quicktime"}
+        and len(contents) >= 12
+        and contents[4:8] == b"ftyp"
+    ) or (
+        content_type == "video/webm"
+        and contents.startswith(b"\x1a\x45\xdf\xa3")
+    )
+
+
+def _gridfs_bucket(database):
+    return database.get_gridfs_bucket() if hasattr(database, "get_gridfs_bucket") else AsyncIOMotorGridFSBucket(database)
+
+
 # Sold properties
 @router.get("/sold-properties/public")
 async def public_sold_properties():
-    items = await (
+    records = await (
         db.get_db()["sold_properties"]
         .find(
             {"is_active": True, "status": "sold"},
             {
                 "_id": 0,
                 "id": 1,
+                "property_id": 1,
                 "title": 1,
                 "description": 1,
                 "location": 1,
                 "property_type": 1,
                 "price": 1,
                 "images": 1,
+                "video_url": 1,
                 "sold_date": 1,
             },
         )
         .sort([("display_order", 1), ("sold_date", -1), ("created_at", -1)])
-        .to_list(length=100)
+        .to_list(length=1000)
     )
+    linked_ids = list(dict.fromkeys(
+        record["property_id"] for record in records if record.get("property_id")
+    ))
+    linked_properties = {}
+    if linked_ids:
+        linked_properties = {
+            prop["id"]: prop
+            for prop in await db.properties().find(
+                {
+                    "id": {"$in": linked_ids},
+                    "status": "sold",
+                    "is_active": {"$ne": False},
+                },
+                {
+                    "_id": 0,
+                    "id": 1,
+                    "title": 1,
+                    "location": 1,
+                    "category": 1,
+                    "price": 1,
+                    "images": 1,
+                },
+            ).to_list(length=1000)
+        }
+    items = []
+    for record in records:
+        linked_property = linked_properties.get(record.get("property_id"))
+        if record.get("property_id") and not linked_property:
+            continue
+
+        property_images = (linked_property or {}).get("images") or record.get("images") or []
+        images = _property_images(property_images)
+        video_url = record.get("video_url")
+        if not images and not video_url:
+            continue
+
+        items.append({
+            "id": record.get("id"),
+            "property_id": record.get("property_id"),
+            "title": (linked_property or {}).get("title") or record.get("title"),
+            "description": record.get("description", ""),
+            "location": (linked_property or {}).get("location") or record.get("location"),
+            "property_type": (linked_property or {}).get("category") or record.get("property_type", ""),
+            "price": str((linked_property or {}).get("price") or record.get("price") or ""),
+            "images": images,
+            "video_url": video_url,
+            "sold_date": record.get("sold_date", ""),
+        })
     return items
+
+
+async def _linked_sold_property(property_id: Optional[str]):
+    if not property_id:
+        return None
+    prop = await db.properties().find_one({"id": property_id}, {"_id": 0})
+    if not prop:
+        raise HTTPException(status_code=404, detail="Property not found")
+    if prop.get("status") != "sold" or prop.get("is_active") is False:
+        raise HTTPException(status_code=400, detail="Only active sold properties can be added to the reel")
+    return prop
 
 
 @router.get("/admin/sold-properties")
@@ -130,9 +254,18 @@ async def list_sold_properties(_: dict = Depends(admin_guard)):
 @router.post("/admin/sold-properties")
 async def create_sold_property(payload: SoldPropertyIn, admin: dict = Depends(admin_guard)):
     doc = payload.model_dump()
+    linked_property = await _linked_sold_property(doc.get("property_id"))
+    if linked_property:
+        doc["title"] = linked_property.get("title") or doc["title"]
+        doc["location"] = _property_location(linked_property.get("location")) or doc["location"]
+        doc["property_type"] = linked_property.get("category") or doc["property_type"]
+        doc["price"] = str(linked_property.get("price") or doc["price"])
+        doc["images"] = _property_images(linked_property.get("images")) or doc["images"]
     duplicate = await db.get_db()["sold_properties"].find_one({
-        "title": doc["title"].strip(),
-        "location": doc["location"].strip(),
+        "$or": [
+            {"property_id": doc["property_id"]} if doc.get("property_id") else {"id": {"$exists": False}},
+            {"title": doc["title"].strip(), "location": doc["location"].strip()},
+        ],
     })
     if duplicate:
         raise HTTPException(status_code=409, detail="A sold property with this title and location already exists")
@@ -151,10 +284,19 @@ async def create_sold_property(payload: SoldPropertyIn, admin: dict = Depends(ad
 @router.put("/admin/sold-properties/{property_id}")
 async def update_sold_property(property_id: str, payload: SoldPropertyIn, admin: dict = Depends(admin_guard)):
     updates = payload.model_dump()
+    linked_property = await _linked_sold_property(updates.get("property_id"))
+    if linked_property:
+        updates["title"] = linked_property.get("title") or updates["title"]
+        updates["location"] = _property_location(linked_property.get("location")) or updates["location"]
+        updates["property_type"] = linked_property.get("category") or updates["property_type"]
+        updates["price"] = str(linked_property.get("price") or updates["price"])
+        updates["images"] = _property_images(linked_property.get("images")) or updates["images"]
     duplicate = await db.get_db()["sold_properties"].find_one({
         "id": {"$ne": property_id},
-        "title": updates["title"],
-        "location": updates["location"],
+        "$or": [
+            {"property_id": updates["property_id"]} if updates.get("property_id") else {"id": {"$exists": False}},
+            {"title": updates["title"], "location": updates["location"]},
+        ],
     })
     if duplicate:
         raise HTTPException(status_code=409, detail="A sold property with this title and location already exists")
@@ -209,6 +351,114 @@ async def upload_sold_property_image(file: UploadFile = File(...), _: dict = Dep
     return {"url": f"/api/sold-property-images/{str(grid_id)}"}
 
 
+@router.post("/admin/sold-property-videos/uploads")
+async def start_sold_property_video_upload(payload: VideoUploadStart, admin: dict = Depends(admin_guard)):
+    if payload.content_type not in VIDEO_CONTENT_TYPES:
+        raise HTTPException(status_code=400, detail="Upload an MP4, WebM, or QuickTime video")
+    database = db.get_db()
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    uploads = database["sold_property_video_uploads"]
+    stale = await uploads.find({"created_at": {"$lt": cutoff}}, {"id": 1}).to_list(length=1000)
+    if stale:
+        await database["sold_property_video_chunks"].delete_many({
+            "upload_id": {"$in": [upload["id"] for upload in stale]},
+        })
+        await uploads.delete_many({"id": {"$in": [upload["id"] for upload in stale]}})
+    upload_id = new_id()
+    chunk_count = (payload.size + VIDEO_CHUNK_BYTES - 1) // VIDEO_CHUNK_BYTES
+    await uploads.insert_one({
+        "id": upload_id,
+        "filename": payload.filename,
+        "content_type": payload.content_type,
+        "size": payload.size,
+        "chunk_size": VIDEO_CHUNK_BYTES,
+        "chunk_count": chunk_count,
+        "created_by": admin["id"],
+        "created_at": now_iso(),
+    })
+    return {"upload_id": upload_id, "chunk_size": VIDEO_CHUNK_BYTES, "chunk_count": chunk_count}
+
+
+@router.put("/admin/sold-property-videos/uploads/{upload_id}/chunks/{chunk_index}")
+async def upload_sold_property_video_chunk(
+    upload_id: str,
+    chunk_index: int,
+    request: Request,
+    admin: dict = Depends(admin_guard),
+):
+    database = db.get_db()
+    uploads = database["sold_property_video_uploads"]
+    upload = await uploads.find_one({"id": upload_id, "created_by": admin["id"]})
+    if not upload:
+        raise HTTPException(status_code=404, detail="Video upload session not found")
+    if chunk_index < 0 or chunk_index >= upload["chunk_count"]:
+        raise HTTPException(status_code=400, detail="Video chunk index is out of range")
+    contents = await request.body()
+    expected_size = min(upload["chunk_size"], upload["size"] - chunk_index * upload["chunk_size"])
+    if len(contents) != expected_size:
+        raise HTTPException(status_code=400, detail="Video chunk size does not match the upload session")
+
+    chunks = database["sold_property_video_chunks"]
+    existing = await chunks.find_one({"upload_id": upload_id, "index": chunk_index})
+    if existing:
+        if existing["contents"] != contents:
+            raise HTTPException(status_code=409, detail="This video chunk was already uploaded with different data")
+        return {"ok": True}
+    await chunks.insert_one({
+        "upload_id": upload_id,
+        "index": chunk_index,
+        "contents": contents,
+    })
+    return {"ok": True}
+
+
+@router.post("/admin/sold-property-videos/uploads/{upload_id}/complete")
+async def complete_sold_property_video_upload(upload_id: str, admin: dict = Depends(admin_guard)):
+    database = db.get_db()
+    uploads = database["sold_property_video_uploads"]
+    upload = await uploads.find_one({"id": upload_id, "created_by": admin["id"]})
+    if not upload:
+        raise HTTPException(status_code=404, detail="Video upload session not found")
+    chunks = await (
+        database["sold_property_video_chunks"]
+        .find({"upload_id": upload_id})
+        .sort("index", 1)
+        .to_list(length=upload["chunk_count"])
+    )
+    if len(chunks) != upload["chunk_count"] or any(
+        chunk.get("index") != index for index, chunk in enumerate(chunks)
+    ):
+        raise HTTPException(status_code=400, detail="One or more video chunks are missing")
+
+    contents = b"".join(chunk["contents"] for chunk in chunks)
+    if len(contents) != upload["size"] or not _matches_video_type(contents, upload["content_type"]):
+        raise HTTPException(status_code=400, detail="The uploaded file does not match its declared video type")
+
+    grid_id = await _gridfs_bucket(database).upload_from_stream(
+        upload["filename"],
+        contents,
+        metadata={"content_type": upload["content_type"]},
+    )
+    await database["sold_property_video_chunks"].delete_many({"upload_id": upload_id})
+    await uploads.delete_one({"id": upload_id})
+    return {"url": f"/api/sold-property-videos/{str(grid_id)}"}
+
+
+@router.delete("/admin/sold-property-videos/uploads/{upload_id}")
+async def cancel_sold_property_video_upload(upload_id: str, admin: dict = Depends(admin_guard)):
+    database = db.get_db()
+    uploads = database["sold_property_video_uploads"]
+    upload = await uploads.find_one({
+        "id": upload_id,
+        "created_by": admin["id"],
+    })
+    if not upload:
+        raise HTTPException(status_code=404, detail="Video upload session not found")
+    await database["sold_property_video_chunks"].delete_many({"upload_id": upload_id})
+    await uploads.delete_one({"id": upload_id, "created_by": admin["id"]})
+    return {"ok": True}
+
+
 @router.get("/sold-property-images/{file_id}")
 async def sold_property_image(file_id: str):
     database = db.get_db()
@@ -239,6 +489,67 @@ async def sold_property_image(file_id: str):
         media_type=content_type,
         headers={"Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"},
     )
+
+
+@router.get("/sold-property-videos/{file_id}")
+async def sold_property_video(file_id: str, range_header: Optional[str] = Header(default=None, alias="Range")):
+    database = db.get_db()
+    try:
+        if hasattr(database, "_gridfs"):
+            fs = database.get_gridfs_bucket()
+            grid_out = await fs.open_download_stream(file_id)
+        else:
+            try:
+                object_id = ObjectId(file_id)
+            except InvalidId as exc:
+                raise HTTPException(status_code=404, detail="Video not found") from exc
+            fs = _gridfs_bucket(database)
+            grid_out = await fs.open_download_stream(object_id)
+    except NoFile as exc:
+        raise HTTPException(status_code=404, detail="Video not found") from exc
+
+    metadata = getattr(grid_out, "metadata", None)
+    content_type = metadata.get("content_type") if isinstance(metadata, dict) else None
+    if content_type not in {"video/mp4", "video/webm", "video/quicktime"}:
+        raise HTTPException(status_code=404, detail="Video not found")
+    total_length = grid_out.length
+    start, end = 0, total_length - 1
+    status_code = 200
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "public, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if range_header:
+        try:
+            unit, value = range_header.split("=", 1)
+            if unit != "bytes" or "," in value:
+                raise ValueError
+            first, last = value.split("-", 1)
+            if first:
+                start = int(first)
+                end = int(last) if last else total_length - 1
+            else:
+                suffix_length = int(last)
+                start = max(0, total_length - suffix_length)
+            if start < 0 or start >= total_length or end < start:
+                raise ValueError
+            end = min(end, total_length - 1)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=416,
+                detail="Requested video range is not satisfiable",
+                headers={"Content-Range": f"bytes */{total_length}"},
+            ) from exc
+        grid_out.seek(start)
+        contents = await grid_out.read(end - start + 1)
+        status_code = 206
+        headers["Content-Range"] = f"bytes {start}-{end}/{total_length}"
+        headers["Content-Length"] = str(len(contents))
+    else:
+        contents = await grid_out.read()
+        headers["Content-Length"] = str(len(contents))
+    return Response(content=contents, media_type=content_type, status_code=status_code, headers=headers)
 
 
 # Feedback

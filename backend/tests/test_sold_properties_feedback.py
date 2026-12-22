@@ -28,7 +28,10 @@ def _clean():
     async def run():
         for collection in (
             db.users(),
+            db.properties(),
             db.get_db()["sold_properties"],
+            db.get_db()["sold_property_video_uploads"],
+            db.get_db()["sold_property_video_chunks"],
             db.get_db()["client_feedback"],
         ):
             await collection.delete_many({})
@@ -107,9 +110,7 @@ def test_sold_properties_admin_public_and_security():
         },
     )
     assert updated.status_code == 200
-    refreshed = client.get("/api/sold-properties/public").json()[0]
-    assert refreshed["title"] == "Greenwood Villa Updated"
-    assert refreshed["images"] == []
+    assert client.get("/api/sold-properties/public").json() == []
 
     duplicate = client.post(
         "/api/admin/sold-properties",
@@ -129,6 +130,199 @@ def test_sold_properties_admin_public_and_security():
     deleted = client.delete(f"/api/admin/sold-properties/{property_id}", headers=headers)
     assert deleted.status_code == 200
     assert client.get("/api/sold-properties/public").json() == []
+
+
+def test_sold_property_video_upload_validation_and_byte_ranges():
+    _clean()
+    headers = _headers()
+    video_bytes = b"\x00\x00\x00\x18ftypisomtest-video-content"
+    unauthorized = client.post(
+        "/api/admin/sold-property-videos/uploads",
+        json={"filename": "home.mp4", "content_type": "video/mp4", "size": len(video_bytes)},
+    )
+    assert unauthorized.status_code == 401
+    session = client.post(
+        "/api/admin/sold-property-videos/uploads",
+        headers=headers,
+        json={"filename": "home.mp4", "content_type": "video/mp4", "size": len(video_bytes)},
+    )
+    assert session.status_code == 200
+    upload_id = session.json()["upload_id"]
+    chunk = client.put(
+        f"/api/admin/sold-property-videos/uploads/{upload_id}/chunks/0",
+        headers={**headers, "Content-Type": "application/octet-stream"},
+        content=video_bytes,
+    )
+    assert chunk.status_code == 200
+    uploaded = client.post(
+        f"/api/admin/sold-property-videos/uploads/{upload_id}/complete",
+        headers=headers,
+    )
+    assert uploaded.status_code == 200
+    response = client.get(uploaded.json()["url"], headers={"Range": "bytes=4-7"})
+    assert response.status_code == 206
+    assert response.content == b"ftyp"
+    assert response.headers["content-range"] == f"bytes 4-7/{len(video_bytes)}"
+    created = client.post(
+        "/api/admin/sold-properties",
+        headers=headers,
+        json={
+            "title": "Video property",
+            "location": "Bengaluru",
+            "video_url": uploaded.json()["url"],
+            "is_active": True,
+        },
+    )
+    assert created.status_code == 200
+    assert client.get("/api/sold-properties/public").json()[0]["video_url"] == uploaded.json()["url"]
+
+    oversize = client.post(
+        "/api/admin/sold-property-videos/uploads",
+        headers=headers,
+        json={"filename": "large.mp4", "content_type": "video/mp4", "size": 100 * 1024 * 1024 + 1},
+    )
+    assert oversize.status_code == 422
+
+    invalid_bytes = b"not a video"
+    invalid_session = client.post(
+        "/api/admin/sold-property-videos/uploads",
+        headers=headers,
+        json={"filename": "fake.mp4", "content_type": "video/mp4", "size": len(invalid_bytes)},
+    )
+    invalid_id = invalid_session.json()["upload_id"]
+    client.put(
+        f"/api/admin/sold-property-videos/uploads/{invalid_id}/chunks/0",
+        headers={**headers, "Content-Type": "application/octet-stream"},
+        content=invalid_bytes,
+    )
+    invalid = client.post(
+        f"/api/admin/sold-property-videos/uploads/{invalid_id}/complete",
+        headers=headers,
+    )
+    assert invalid.status_code == 400
+
+
+def test_linked_sold_property_reuses_live_record_and_is_filtered_by_status():
+    _clean()
+    property_image = "/cdn/verified-property.jpg"
+    async def insert_sold_property():
+        await db.properties().insert_one({
+            "id": "verified-sold-property",
+            "title": "Verified property",
+            "status": "sold",
+            "is_active": True,
+            "category": "apartment",
+            "price": 25000000,
+            "location": {"city": "Bengaluru", "state": "Karnataka"},
+            "images": [{"url": property_image}],
+            "listed_by_email": "private@example.test",
+        })
+    asyncio.run(insert_sold_property())
+
+    linked = client.post(
+        "/api/admin/sold-properties",
+        headers=_headers(),
+        json={
+            "title": "Property",
+            "location": "Bengaluru",
+            "property_id": "verified-sold-property",
+            "images": [],
+            "is_active": True,
+        },
+    )
+    assert linked.status_code == 200
+    public = client.get("/api/sold-properties/public").json()
+    assert len(public) == 1
+    assert public[0]["title"] == "Verified property"
+    assert public[0]["images"] == [property_image]
+    assert public[0]["property_id"] == "verified-sold-property"
+    assert "private@example.test" not in str(public)
+
+    duplicate = client.post(
+        "/api/admin/sold-properties",
+        headers=_headers(),
+        json={
+            "title": "Property duplicate",
+            "location": "Bengaluru",
+            "property_id": "verified-sold-property",
+            "is_active": True,
+        },
+    )
+    assert duplicate.status_code == 409
+
+    async def mark_property_live():
+        await db.properties().update_one(
+            {"id": "verified-sold-property"},
+            {"$set": {"status": "published"}},
+        )
+    asyncio.run(mark_property_live())
+    assert client.get("/api/sold-properties/public").json() == []
+
+
+def test_live_properties_only_returns_published_active_records_with_images():
+    _clean()
+    async def insert_properties():
+        await db.properties().insert_many([
+            {
+                "id": "live-visible",
+                "title": "Published residence",
+                "status": "published",
+                "is_active": True,
+                "images": [{"url": "/photos/live.jpg"}],
+                "location": {"city": "Bengaluru"},
+                "owner_email": "private@example.test",
+            },
+            {
+                "id": "live-inactive",
+                "title": "Inactive listing",
+                "status": "published",
+                "is_active": False,
+                "images": [{"url": "/photos/inactive.jpg"}],
+            },
+            {
+                "id": "live-sold",
+                "title": "Sold listing",
+                "status": "sold",
+                "is_active": True,
+                "images": [{"url": "/photos/sold.jpg"}],
+            },
+            {
+                "id": "live-no-photo",
+                "title": "Listing without property photograph",
+                "status": "published",
+                "is_active": True,
+                "images": [],
+            },
+        ])
+    asyncio.run(insert_properties())
+
+    response = client.get("/api/properties/live?limit=8")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["total"] == 1
+    assert [item["id"] for item in payload["items"]] == ["live-visible"]
+    assert "owner_email" not in payload["items"][0]
+
+    unauthorized = client.patch(
+        "/api/admin/properties/live-visible/status",
+        json={"status": "sold"},
+    )
+    assert unauthorized.status_code == 401
+    marked_sold = client.patch(
+        "/api/admin/properties/live-visible/status",
+        headers=_headers(),
+        json={"status": "sold"},
+    )
+    assert marked_sold.status_code == 200
+    assert client.get("/api/properties/live").json()["items"] == []
+
+    returned_live = client.patch(
+        "/api/admin/properties/live-visible/status",
+        headers=_headers(),
+        json={"status": "published"},
+    )
+    assert returned_live.status_code == 200
+    assert len(client.get("/api/properties/live").json()["items"]) == 1
 
 
 def test_feedback_admin_public_rotation_and_security(monkeypatch):

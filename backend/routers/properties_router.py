@@ -85,6 +85,37 @@ async def featured():
     return items
 
 
+@router.get("/properties/live")
+async def live_properties(limit: int = 12):
+    limit = max(1, min(limit, 48))
+    query = {
+        "status": "published",
+        "is_active": {"$ne": False},
+        "images.0.url": {"$exists": True, "$nin": ["", None]},
+    }
+    projection = {
+        "_id": 0,
+        "id": 1,
+        "title": 1,
+        "category": 1,
+        "price": 1,
+        "location": 1,
+        "area": 1,
+        "bedrooms": 1,
+        "images": 1,
+        "is_featured": 1,
+        "created_at": 1,
+    }
+    items = await (
+        db.properties()
+        .find(query, projection)
+        .sort([("created_at", -1)])
+        .limit(limit)
+        .to_list(length=limit)
+    )
+    return {"items": items, "total": await db.properties().count_documents(query)}
+
+
 @router.post("/properties/by-ids")
 async def properties_by_ids(payload: dict):
     ids = payload.get("property_ids") if isinstance(payload, dict) else None

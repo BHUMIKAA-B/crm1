@@ -118,8 +118,17 @@ class MockGridFSBucket:
         class MockDownloadStream:
             def __init__(self, d):
                 self._d = d
+                self._position = 0
+                self.length = len(d)
+                self.metadata = item["metadata"]
             async def read(self, length=-1):
-                return self._d
+                if length is None or length < 0:
+                    length = self.length - self._position
+                result = self._d[self._position:self._position + length]
+                self._position += len(result)
+                return result
+            def seek(self, position):
+                self._position = position
         return MockDownloadStream(data)
 
     async def delete(self, file_id):

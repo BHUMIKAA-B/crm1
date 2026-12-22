@@ -5,7 +5,7 @@ import toast from "react-hot-toast";
 import { INR, CATEGORY_LABEL } from "@/utils/format";
 
 const PAGE_SIZE = 20;
-const STATUSES  = ["all", "pending_verification", "published", "rejected"];
+const STATUSES  = ["all", "pending_verification", "published", "sold", "rejected"];
 
 export default function AdminProperties({ categoryFilter, title = "Properties" }) {
   const [items,    setItems]    = useState([]);
@@ -83,8 +83,20 @@ export default function AdminProperties({ categoryFilter, title = "Properties" }
     } catch { toast.error("Could not approve"); }
   };
 
+  const setPropertyStatus = async (property, nextStatus) => {
+    const action = nextStatus === "sold" ? "mark as sold" : "return to live properties";
+    if (!window.confirm(`${action[0].toUpperCase()}${action.slice(1)}: "${property.title}"?`)) return;
+    try {
+      await api.patch(`/admin/properties/${property.id}/status`, { status: nextStatus });
+      toast.success(nextStatus === "sold" ? "Property marked as sold" : "Property returned to live listings");
+      load();
+    } catch (error) {
+      toast.error(error?.response?.data?.detail || "Could not update property status");
+    }
+  };
+
   const STATUS_LABEL = {
-    all: "All", pending_verification: "Pending", published: "Approved", rejected: "Rejected",
+    all: "All", pending_verification: "Pending", published: "Live", sold: "Sold", rejected: "Rejected",
   };
 
   return (
@@ -183,10 +195,22 @@ export default function AdminProperties({ categoryFilter, title = "Properties" }
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex items-center gap-1">
-                    {p.status !== "published" && (
+                    {["pending_verification", "rejected", "changes_requested"].includes(p.status) && (
                       <button onClick={() => approve(p)} title="Approve"
                         className="p-1.5 rounded hover:bg-emerald-50 dark:hover:bg-emerald-900/20 text-vs-text-secondary hover:text-emerald-600 transition-colors">
                         <CheckCircle size={14} />
+                      </button>
+                    )}
+                    {p.status === "published" && (
+                      <button onClick={() => setPropertyStatus(p, "sold")} title="Mark as sold"
+                        className="rounded border border-vs-border px-2 py-1 text-[11px] font-medium text-vs-text-secondary hover:border-vs-gold hover:text-vs-gold transition-colors">
+                        Mark sold
+                      </button>
+                    )}
+                    {p.status === "sold" && (
+                      <button onClick={() => setPropertyStatus(p, "published")} title="Return to live properties"
+                        className="rounded border border-vs-border px-2 py-1 text-[11px] font-medium text-vs-text-secondary hover:border-vs-primary hover:text-vs-primary transition-colors">
+                        Return live
                       </button>
                     )}
                     <button onClick={() => deleteSingle(p)} title="Delete"
@@ -221,10 +245,11 @@ export default function AdminProperties({ categoryFilter, title = "Properties" }
 const PropStatusBadge = ({ status }) => {
   const cls = {
     published:            "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400",
+    sold:                  "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200",
     pending_verification: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400",
     rejected:             "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
   };
-  const label = { published: "Approved", pending_verification: "Pending", rejected: "Rejected" };
+  const label = { published: "Live", sold: "Sold", pending_verification: "Pending", rejected: "Rejected" };
   return <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${cls[status] || "bg-vs-bg text-vs-text-secondary"}`}>{label[status] || status}</span>;
 };
 
