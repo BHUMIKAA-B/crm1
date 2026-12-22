@@ -4,6 +4,32 @@ import api from "@/api/client";
 
 const DISPLAY_TIME_MS = 8000;
 const CROSSFADE_TIME_MS = 1400;
+const PREVIEW_SLIDES = [
+  {
+    id: "placeholder-1",
+    title: "Premium residence preview",
+    location: "Whitefield, Bengaluru",
+    property_type: "Preview only",
+    price: "Sample presentation",
+    image: "https://images.unsplash.com/photo-1600607687920-4e2a09cf159d?auto=format&fit=crop&w=1800&q=85",
+  },
+  {
+    id: "placeholder-2",
+    title: "Modern villa preview",
+    location: "Indiranagar, Bengaluru",
+    property_type: "Preview only",
+    price: "Sample presentation",
+    image: "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1800&q=85",
+  },
+  {
+    id: "placeholder-3",
+    title: "Contemporary apartment preview",
+    location: "Sarjapur Road, Bengaluru",
+    property_type: "Preview only",
+    price: "Sample presentation",
+    image: "https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=1800&q=85",
+  },
+];
 
 function getImages(property) {
   return Array.isArray(property.images)
@@ -41,7 +67,13 @@ export default function SoldPropertyReel() {
   }, []);
 
   const slides = useMemo(() => {
-    if (!properties.length) return [];
+    if (!properties.length) {
+      return PREVIEW_SLIDES.map((property) => ({
+        property,
+        image: property.image,
+        key: property.id,
+      }));
+    }
     const imageRounds = Math.max(1, ...properties.map((property) => getImages(property).length));
     return Array.from({ length: imageRounds }, (_, imageIndex) =>
       properties.map((property) => {
@@ -126,7 +158,7 @@ export default function SoldPropertyReel() {
           {activeSlide && (
             <>
               <div className="absolute left-5 top-5 md:left-8 md:top-8 rounded-full border border-white/50 bg-black/25 px-4 py-2 text-xs md:text-sm font-bold tracking-[0.24em] text-white backdrop-blur-sm">
-                SOLD
+                {properties.length ? "SOLD" : "PREVIEW"}
               </div>
               <div className="absolute bottom-5 left-5 right-5 md:bottom-9 md:left-9 md:right-9 text-white">
                 <p className="text-sm md:text-base text-white/80">{activeSlide.property.location}</p>
@@ -154,13 +186,11 @@ export default function SoldPropertyReel() {
           </div>
         </div>
 
-        {!activeSlide && (
-          <p className="mt-4 text-sm text-vs-text-secondary" role={loadError ? "alert" : undefined}>
-            {loading
-              ? "Loading sold properties…"
-              : loadError
-                ? "Sold property features are temporarily unavailable."
-                : "Sold property features will appear here when available."}
+        {!properties.length && !loading && (
+          <p className="sr-only" role={loadError ? "alert" : undefined}>
+            {loadError
+              ? "Live sold properties are temporarily unavailable. Visual preview slides are displayed."
+              : "Visual preview slides are displayed until approved sold properties are available."}
           </p>
         )}
 
