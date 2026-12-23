@@ -228,7 +228,7 @@ export default function SoldOutPropertyReel() {
             {items.length === 0 && (
               <div className="absolute inset-0 flex items-end bg-gradient-to-br from-slate-700 via-slate-900 to-vs-primary/70 p-6">
                 <p className="text-sm text-white/85" role={loadError ? "alert" : undefined}>
-                  {loading ? "Loading sold-out properties…" : loadError ? "Sold-out property reels are temporarily unavailable." : "Sold-out property reels will appear here when available."}
+                  {loading ? "Loading sold-out properties…" : loadError ? "Sold-out property reels are temporarily unavailable." : "No sold-out properties to show right now."}
                 </p>
               </div>
             )}
