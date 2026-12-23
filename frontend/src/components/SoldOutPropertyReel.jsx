@@ -99,8 +99,6 @@ function ReelItem({ property, paused, frameRef, illustrative, onNoMedia }) {
   const noImageForVideo = () => {
     onNoMedia(property.id);
   };
-  const badgeLabel = illustrative ? "ILLUSTRATIVE · NOT A VERIFIED SALE" : "SOLD OUT";
-
   return (
     <article ref={itemRef} className="sold-out-reel-item relative isolate flex-none overflow-hidden bg-slate-900">
       {hasVideo ? (
@@ -136,11 +134,11 @@ function ReelItem({ property, paused, frameRef, illustrative, onNoMedia }) {
         {property.property_type && <p className="mb-1 text-xs uppercase tracking-[0.18em] text-white/75">{property.property_type}</p>}
         <h3 className="font-display text-xl font-semibold leading-tight sm:text-2xl">{property.title}</h3>
         <p className="mt-2 text-sm text-white/80">{typeof property.location === "string" ? property.location : [property.location?.city, property.location?.state].filter(Boolean).join(", ")}</p>
-        <span className={`mt-3 inline-flex rounded-full border px-3 py-1.5 text-[10px] font-bold leading-tight tracking-[0.12em] text-white backdrop-blur-sm sm:text-xs ${
-          illustrative ? "border-white/60 bg-black/60" : "border-amber-200/80 bg-amber-500/90"
-        }`}>
-          {badgeLabel}
-        </span>
+        {!illustrative && (
+          <span className="mt-3 inline-flex rounded-full border border-amber-200/80 bg-amber-500/90 px-3 py-1.5 text-[10px] font-bold leading-tight tracking-[0.12em] text-white backdrop-blur-sm sm:text-xs">
+            SOLD OUT
+          </span>
+        )}
       </div>
     </article>
   );
