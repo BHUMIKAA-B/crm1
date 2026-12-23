@@ -17,7 +17,7 @@ function propertyImages(property) {
 function propertyLocation(location) {
   if (typeof location === "string") return location;
   if (!location || typeof location !== "object") return "";
-  return [location.address, location.city, location.state].filter(Boolean).join(", ");
+  return [...new Set([location.address, location.city, location.state].filter(Boolean))].join(", ");
 }
 
 function prefersReducedMotion() {
@@ -139,7 +139,7 @@ export default function LiveProperties() {
                     decoding="async"
                     onError={() => setFailedIds((ids) => ids.includes(property.id) ? ids : [...ids, property.id])}
                     style={{ animationPlayState: paused ? "paused" : "running" }}
-                    className="live-property-image absolute inset-0 h-full w-full object-cover"
+                    className={`live-property-image absolute inset-0 h-full w-full object-cover ${isActive ? "is-active" : ""}`}
                   />
                 </div>
               );
@@ -198,9 +198,9 @@ export default function LiveProperties() {
           from { transform: scale(1.02) translate3d(0, 0, 0); }
           to { transform: scale(1.09) translate3d(-1%, -1%, 0); }
         }
-        .live-property-image { animation: livePropertyKenBurns ${SECONDS_PER_PROPERTY}s ease-in-out both; }
+        .live-property-image.is-active { animation: livePropertyKenBurns ${SECONDS_PER_PROPERTY}s ease-in-out both; }
         @media (prefers-reduced-motion: reduce) {
-          .live-property-image { animation: none; }
+          .live-property-image.is-active { animation: none; }
         }
       `}</style>
     </section>
