@@ -13,6 +13,16 @@ def _serialize(p: dict) -> dict:
     return p
 
 
+def _has_property_images(images) -> bool:
+    if not isinstance(images, list):
+        return False
+    for image in images:
+        url = image if isinstance(image, str) else image.get("url") if isinstance(image, dict) else None
+        if isinstance(url, str) and url.strip():
+            return True
+    return False
+
+
 @router.get("/properties")
 async def list_properties(
     category: Optional[str] = None,
@@ -88,11 +98,7 @@ async def featured():
 @router.get("/properties/live")
 async def live_properties(limit: int = 12):
     limit = max(1, min(limit, 48))
-    query = {
-        "status": "published",
-        "is_active": {"$ne": False},
-        "images.0.url": {"$exists": True, "$nin": ["", None]},
-    }
+    query = {"status": "published"}
     projection = {
         "_id": 0,
         "id": 1,
@@ -105,15 +111,26 @@ async def live_properties(limit: int = 12):
         "images": 1,
         "is_featured": 1,
         "created_at": 1,
+        "is_active": 1,
     }
-    items = await (
+    candidates = await (
         db.properties()
         .find(query, projection)
         .sort([("created_at", -1)])
-        .limit(limit)
-        .to_list(length=limit)
+        .limit(min(500, limit * 10))
+        .to_list(length=min(500, limit * 10))
     )
-    return {"items": items, "total": await db.properties().count_documents(query)}
+    items = []
+    for property_record in candidates:
+        if property_record.get("is_active") is False:
+            continue
+        if not _has_property_images(property_record.get("images")):
+            continue
+        property_record.pop("is_active", None)
+        items.append(property_record)
+        if len(items) >= limit:
+            break
+    return {"items": items, "total": len(items)}
 
 
 @router.post("/properties/by-ids")

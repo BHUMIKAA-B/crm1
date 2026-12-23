@@ -273,6 +273,12 @@ def test_live_properties_only_returns_published_active_records_with_images():
                 "owner_email": "private@example.test",
             },
             {
+                "id": "live-legacy",
+                "title": "Existing published listing",
+                "status": "published",
+                "images": ["/photos/legacy.jpg"],
+            },
+            {
                 "id": "live-inactive",
                 "title": "Inactive listing",
                 "status": "published",
@@ -299,8 +305,8 @@ def test_live_properties_only_returns_published_active_records_with_images():
     response = client.get("/api/properties/live?limit=8")
     assert response.status_code == 200
     payload = response.json()
-    assert payload["total"] == 1
-    assert [item["id"] for item in payload["items"]] == ["live-visible"]
+    assert payload["total"] == 2
+    assert {item["id"] for item in payload["items"]} == {"live-visible", "live-legacy"}
     assert "owner_email" not in payload["items"][0]
 
     unauthorized = client.patch(
@@ -314,7 +320,7 @@ def test_live_properties_only_returns_published_active_records_with_images():
         json={"status": "sold"},
     )
     assert marked_sold.status_code == 200
-    assert client.get("/api/properties/live").json()["items"] == []
+    assert [item["id"] for item in client.get("/api/properties/live").json()["items"]] == ["live-legacy"]
 
     returned_live = client.patch(
         "/api/admin/properties/live-visible/status",
@@ -322,7 +328,7 @@ def test_live_properties_only_returns_published_active_records_with_images():
         json={"status": "published"},
     )
     assert returned_live.status_code == 200
-    assert len(client.get("/api/properties/live").json()["items"]) == 1
+    assert len(client.get("/api/properties/live").json()["items"]) == 2
 
 
 def test_feedback_admin_public_rotation_and_security(monkeypatch):
