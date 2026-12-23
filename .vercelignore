@@ -8,6 +8,7 @@ venv
 .pytest_cache
 build
 frontend/build
+backend/static_build
 test_reports
 attached_assets
 memory
