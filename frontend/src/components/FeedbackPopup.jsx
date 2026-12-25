@@ -105,7 +105,7 @@ export default function FeedbackPopup() {
       }
     };
 
-    scheduleAttempt(90000);
+    scheduleAttempt(15000);
     const handleVisibilityChange = () => {
       if (waitingForModal && !document.hidden) {
         window.clearTimeout(timeoutRef.current);

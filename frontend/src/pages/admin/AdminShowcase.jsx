@@ -272,6 +272,17 @@ export default function AdminShowcase() {
     }
   };
 
+  const generateSamplesForAllProperties = async () => {
+    if (!window.confirm("Generate clearly labelled sample feedback for every existing published property?")) return;
+    try {
+      const { data } = await api.post("/admin/feedback/generate-samples/all-properties");
+      toast.success(`Generated ${data.generated} sample records across ${data.properties} properties`);
+      await load();
+    } catch (error) {
+      toast.error(error?.response?.data?.detail || "Could not generate sample feedback");
+    }
+  };
+
   const normalizedSearch = feedbackFilters.search.trim().toLowerCase();
   const filteredFeedback = feedback.filter((record) => {
     if (feedbackFilters.property_id && record.property_id !== feedbackFilters.property_id) return false;
@@ -397,7 +408,10 @@ export default function AdminShowcase() {
             <div className="card p-3"><div className="text-xs text-vs-text-secondary">Total feedback</div><div className="text-xl font-semibold">{feedback.length}</div></div>
             <div className="card p-3"><div className="text-xs text-vs-text-secondary">Approved genuine</div><div className="text-xl font-semibold">{approvedGenuineCount}</div></div>
             <div className="card p-3"><div className="text-xs text-vs-text-secondary">Sample feedback</div><div className="text-xl font-semibold">{sampleCount}</div></div>
-            <button type="button" className="btn-outline justify-center" onClick={generateSamples}>Generate Sample Feedback</button>
+            <div className="flex flex-col gap-2">
+              <button type="button" className="btn-outline justify-center" onClick={generateSamples}>Generate for Selected Property</button>
+              <button type="button" className="btn-primary justify-center" onClick={generateSamplesForAllProperties}>Generate for All Properties</button>
+            </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <input className="input-field" placeholder="Search client or property" value={feedbackFilters.search} onChange={(e) => setFeedbackFilters({ ...feedbackFilters, search: e.target.value })} />

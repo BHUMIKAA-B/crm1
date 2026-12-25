@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import random
-import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -568,13 +567,7 @@ async def public_feedback(limit: int = 3, property_id: Optional[str] = None):
     limit = max(3, min(limit, 10))
     clean_property_id = property_id.strip() if property_id and property_id.strip() else None
 
-    environment = (
-        os.environ.get("ENVIRONMENT")
-        or os.environ.get("APP_ENV")
-        or os.environ.get("VERCEL_ENV")
-        or "development"
-    ).strip().lower()
-    allow_samples = environment not in {"production", "prod"}
+    allow_samples = True
 
     query = {"is_active": True, "is_approved": True}
     if not allow_samples:
@@ -594,6 +587,8 @@ async def public_feedback(limit: int = 3, property_id: Optional[str] = None):
         if clean_property_id and item.get("property_id") == clean_property_id:
             property_items.append(item)
         elif not item.get("property_id"):
+            general_items.append(item)
+        elif not clean_property_id:
             general_items.append(item)
 
     if not property_items and clean_property_id:
@@ -781,15 +776,6 @@ async def set_feedback_status(feedback_id: str, body: FeedbackStatusUpdate, admi
 
 @router.post("/admin/feedback/generate-samples")
 async def generate_sample_feedback(payload: dict, admin: dict = Depends(admin_guard)):
-    environment = (
-        os.environ.get("ENVIRONMENT")
-        or os.environ.get("APP_ENV")
-        or os.environ.get("VERCEL_ENV")
-        or "development"
-    ).strip().lower()
-    if environment in {"production", "prod"}:
-        raise HTTPException(status_code=400, detail="Sample feedback cannot be generated in production")
-
     property_id = str(payload.get("property_id") or "").strip()
     prop = None
     if property_id:
@@ -837,6 +823,56 @@ async def generate_sample_feedback(payload: dict, admin: dict = Depends(admin_gu
         doc.pop("_id", None)
         created.append(doc)
     return {"generated": len(created), "items": created}
+
+
+@router.post("/admin/feedback/generate-samples/all-properties")
+async def generate_sample_feedback_for_all_properties(admin: dict = Depends(admin_guard)):
+    properties = await db.properties().find(
+        {"status": "published"},
+        {"_id": 0, "id": 1, "title": 1, "location": 1, "category": 1},
+    ).to_list(length=1000)
+    templates = [
+        ("Ananya R.", "Finding a suitable apartment was much easier with the assistance provided. The property details and guidance were helpful throughout."),
+        ("Rahul M.", "The property visit was well coordinated, and the team helped clarify our questions about the location and available facilities."),
+        ("Priya S.", "The overall property search experience was convenient. We appreciated the clear communication and assistance."),
+    ]
+    created = 0
+    for prop in properties:
+        property_id = prop.get("id")
+        if not property_id:
+            continue
+        location = _property_location(prop.get("location"))
+        property_title = prop.get("title") or "Property"
+        for index, (client_name, message) in enumerate(templates):
+            duplicate = await db.get_db()["client_feedback"].find_one({
+                "client_name": client_name,
+                "property_id": property_id,
+                "is_sample": True,
+                "message": message,
+            })
+            if duplicate:
+                continue
+            doc = {
+                "id": new_id(),
+                "client_name": client_name,
+                "message": message,
+                "rating": 5 - (index % 2),
+                "location": location,
+                "property_id": property_id,
+                "property_title": property_title,
+                "service_category": "Property assistance",
+                "feedback_date": "",
+                "is_sample": True,
+                "is_approved": True,
+                "is_active": True,
+                "display_order": 1000 + index,
+                "created_by": admin["id"],
+                "created_at": now_iso(),
+                "updated_at": now_iso(),
+            }
+            await db.get_db()["client_feedback"].insert_one(doc)
+            created += 1
+    return {"properties": len(properties), "generated": created}
 
 
 @router.delete("/admin/feedback/{feedback_id}")

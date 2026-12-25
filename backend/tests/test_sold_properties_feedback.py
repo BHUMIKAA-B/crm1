@@ -430,7 +430,9 @@ def test_feedback_admin_public_rotation_and_security(monkeypatch):
             json={"is_active": False},
         )
         assert deactivated.status_code == 200
-    assert client.get("/api/feedback/public?limit=3").json() == []
+    public_result = client.get("/api/feedback/public?limit=3").json()
+    assert len(public_result) == 3
+    assert feedback_id not in {item["id"] for item in public_result}
 
 
 def test_property_wise_feedback_priority_and_sample_visibility(monkeypatch):
@@ -502,6 +504,48 @@ def test_property_wise_feedback_priority_and_sample_visibility(monkeypatch):
     )
     assert generated.status_code == 200
     assert generated.json()["generated"] == 3
+
+
+def test_bulk_sample_feedback_for_published_properties():
+    _clean()
+    async def insert_properties():
+        await db.properties().insert_many([
+            {
+                "id": "sample-property-1",
+                "title": "Premium 3 BHK Apartment",
+                "status": "published",
+                "location": {"city": "Whitefield", "state": "Karnataka"},
+            },
+            {
+                "id": "sample-property-2",
+                "title": "Garden Villa",
+                "status": "published",
+                "location": {"city": "Sarjapur", "state": "Karnataka"},
+            },
+        ])
+    asyncio.run(insert_properties())
+
+    response = client.post(
+        "/api/admin/feedback/generate-samples/all-properties",
+        headers=_headers(),
+    )
+    assert response.status_code == 200
+    assert response.json()["properties"] == 2
+    assert response.json()["generated"] == 6
+
+    second_response = client.post(
+        "/api/admin/feedback/generate-samples/all-properties",
+        headers=_headers(),
+    )
+    assert second_response.status_code == 200
+    assert second_response.json()["generated"] == 0
+
+    public_result = client.get(
+        "/api/feedback/public",
+        params={"limit": 3, "property_id": "sample-property-1"},
+    ).json()
+    assert len(public_result) == 3
+    assert all(item["is_sample"] for item in public_result)
 
 
 def test_startup_does_not_seed_customer_transactions_or_testimonials():
