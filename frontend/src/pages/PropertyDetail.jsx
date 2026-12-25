@@ -89,7 +89,11 @@ const PropertyDetail = () => {
     .join(" · ") || "Explore verified zero-brokerage properties on Visit Sarva.";
 
   return (
-    <div className="min-h-screen bg-vs-bg">
+    <div
+      className="min-h-screen bg-vs-bg"
+      data-property-detail-id={p.id}
+      data-property-detail-loaded="true"
+    >
       <Helmet>
         <title>{ogTitle}</title>
         <meta name="description" content={ogDescription} />

@@ -4,14 +4,7 @@ import { useLocation } from "react-router-dom";
 import { Star, X } from "lucide-react";
 import api from "@/api/client";
 
-const BLOCKED = ["/crm", "/admin", "/login", "/register", "/auth"];
-const SESSION_DISMISSED = "vs_feedback_popup_dismissed";
-const SESSION_APPEARED = "vs_feedback_popup_appeared";
-const COMBINATION_KEY = "vs_feedback_last_combination";
-
-function blocked(pathname) {
-  return BLOCKED.some((prefix) => pathname.startsWith(prefix));
-}
+const PROPERTY_DETAIL_ROUTE = /^\/properties\/([^/]+)\/?$/;
 
 export default function FeedbackPopup() {
   const location = useLocation();
@@ -19,74 +12,110 @@ export default function FeedbackPopup() {
   const [items, setItems] = useState([]);
   const openRef = useRef(false);
   const timeoutRef = useRef(null);
+  const activeDismissKeyRef = useRef(null);
   const closeButtonRef = useRef(null);
   const dialogRef = useRef(null);
 
   const dismiss = useCallback(() => {
     openRef.current = false;
     setOpen(false);
-    try { sessionStorage.setItem(SESSION_DISMISSED, "1"); } catch {}
+    try {
+      if (activeDismissKeyRef.current) {
+        sessionStorage.setItem(activeDismissKeyRef.current, "1");
+      }
+    } catch {}
   }, []);
 
   useEffect(() => {
-    if (blocked(location.pathname)) {
+    const propertyMatch = location.pathname.match(PROPERTY_DETAIL_ROUTE);
+    if (!propertyMatch) {
       openRef.current = false;
       setOpen(false);
+      setItems([]);
+      activeDismissKeyRef.current = null;
       return undefined;
     }
-    let dismissed = false;
-    let appeared = false;
+    openRef.current = false;
+    setOpen(false);
+    setItems([]);
+    activeDismissKeyRef.current = null;
+    let propertyId;
     try {
-      dismissed = sessionStorage.getItem(SESSION_DISMISSED) === "1";
-      appeared = sessionStorage.getItem(SESSION_APPEARED) === "1";
+      propertyId = decodeURIComponent(propertyMatch[1]);
+    } catch {
+      return undefined;
+    }
+    const dismissedKey = `vs_feedback_popup_dismissed:${propertyId}`;
+    const appearedKey = `vs_feedback_popup_appeared:${propertyId}`;
+    const combinationKey = `vs_feedback_last_combination:${propertyId}`;
+    activeDismissKeyRef.current = dismissedKey;
+
+    let alreadyHandled = false;
+    try {
+      alreadyHandled =
+        sessionStorage.getItem(dismissedKey) === "1" ||
+        sessionStorage.getItem(appearedKey) === "1";
     } catch {}
-    if (dismissed || appeared) return undefined;
+    if (alreadyHandled) return undefined;
 
     let active = true;
-    let waitingForModal = false;
+    let waitingForVisibility = false;
+    let delayStarted = false;
     const scheduleAttempt = (delay) => {
-      if (active) timeoutRef.current = window.setTimeout(showPopup, delay);
+      if (!active) return;
+      window.clearTimeout(timeoutRef.current);
+      timeoutRef.current = window.setTimeout(showPopup, delay);
+    };
+    const propertyLoaded = () => {
+      const detail = document.querySelector('[data-property-detail-loaded="true"]');
+      return detail?.getAttribute("data-property-detail-id") === propertyId;
     };
     const showPopup = async () => {
-      if (!active || openRef.current) return;
+      if (!active || openRef.current || !propertyLoaded()) return;
       if (document.hidden) {
-        waitingForModal = true;
+        waitingForVisibility = true;
         scheduleAttempt(5000);
         return;
       }
       const otherModal = document.querySelector('[role="dialog"][aria-modal="true"]');
       if (otherModal) {
-        waitingForModal = true;
+        waitingForVisibility = true;
         scheduleAttempt(3000);
         return;
       }
-      waitingForModal = false;
+      waitingForVisibility = false;
       try {
-        const propertyMatch = location.pathname.match(/^\/properties\/([^/]+)\/?$/);
-        const propertyId = propertyMatch?.[1] || undefined;
         const { data } = await api.get("/feedback/public", {
-          params: { limit: 10, ...(propertyId ? { property_id: propertyId } : {}) },
+          params: { limit: 10, property_id: propertyId },
         });
-        if (!active) return;
+        if (!active || !propertyLoaded()) return;
         if (!Array.isArray(data) || data.length < 3) {
           scheduleAttempt(60000);
           return;
         }
 
         let last = "";
-        try { last = sessionStorage.getItem(COMBINATION_KEY) || ""; } catch {}
-        const eligible = data.filter((item) => (
-          item?.id && item.client_name?.trim() && item.message?.trim()
-        ));
-        const selected = eligible.slice(0, 3);
+        try { last = sessionStorage.getItem(combinationKey) || ""; } catch {}
+        const eligible = [];
+        const seenNames = new Set();
+        const seenMessages = new Set();
+        for (const item of data) {
+          const name = item?.client_name?.trim().toLowerCase();
+          const message = item?.message?.trim().toLowerCase();
+          if (!item?.id || !name || !message || seenNames.has(name) || seenMessages.has(message)) continue;
+          seenNames.add(name);
+          seenMessages.add(message);
+          eligible.push(item);
+        }
+        let selected = eligible.slice(0, 3);
         if (selected.length < 3) {
           scheduleAttempt(60000);
           return;
         }
         const combination = selected.map((item) => item.id).sort().join("|");
         if (combination === last && eligible.length > 3) {
-          selected.push(eligible.find((item) => !selected.some((current) => current.id === item.id)));
-          selected.shift();
+          const replacement = eligible.find((item) => !selected.some((current) => current.id === item.id));
+          if (replacement) selected = [selected[1], selected[2], replacement];
         }
         const uniqueIds = new Set(selected.map((item) => item.id));
         if (selected.length !== 3 || uniqueIds.size !== 3) {
@@ -94,9 +123,11 @@ export default function FeedbackPopup() {
           return;
         }
 
-        try { sessionStorage.setItem(COMBINATION_KEY, selected.map((item) => item.id).sort().join("|")); } catch {}
+        try {
+          sessionStorage.setItem(combinationKey, selected.map((item) => item.id).sort().join("|"));
+          sessionStorage.setItem(appearedKey, "1");
+        } catch {}
         setItems(selected);
-        try { sessionStorage.setItem(SESSION_APPEARED, "1"); } catch {}
         openRef.current = true;
         setOpen(true);
       } catch (error) {
@@ -105,11 +136,23 @@ export default function FeedbackPopup() {
       }
     };
 
-    scheduleAttempt(15000);
+    const startDelayWhenLoaded = () => {
+      if (!active || delayStarted || !propertyLoaded()) return;
+      delayStarted = true;
+      scheduleAttempt(4000);
+    };
+    const observer = new MutationObserver(startDelayWhenLoaded);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-property-detail-id", "data-property-detail-loaded"],
+    });
+    startDelayWhenLoaded();
     const handleVisibilityChange = () => {
-      if (waitingForModal && !document.hidden) {
+      if (waitingForVisibility && !document.hidden) {
         window.clearTimeout(timeoutRef.current);
-        waitingForModal = false;
+        waitingForVisibility = false;
         showPopup();
       }
     };
@@ -117,6 +160,7 @@ export default function FeedbackPopup() {
 
     return () => {
       active = false;
+      observer.disconnect();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       if (timeoutRef.current) window.clearTimeout(timeoutRef.current);
     };

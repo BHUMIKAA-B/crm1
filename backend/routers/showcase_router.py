@@ -1,6 +1,7 @@
 """Admin and public APIs for sold-property showcase and client feedback."""
 from __future__ import annotations
 
+import os
 import random
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -162,6 +163,16 @@ def _matches_video_type(contents: bytes, content_type: str) -> bool:
 
 def _gridfs_bucket(database):
     return database.get_gridfs_bucket() if hasattr(database, "get_gridfs_bucket") else AsyncIOMotorGridFSBucket(database)
+
+
+def _sample_feedback_enabled() -> bool:
+    environment = (
+        os.environ.get("VERCEL_ENV")
+        or os.environ.get("ENVIRONMENT")
+        or os.environ.get("APP_ENV")
+        or "development"
+    ).strip().lower()
+    return environment not in {"production", "prod"}
 
 
 # Sold properties
@@ -566,12 +577,20 @@ async def sold_property_video(file_id: str, range_header: Optional[str] = Header
 async def public_feedback(limit: int = 3, property_id: Optional[str] = None):
     limit = max(3, min(limit, 10))
     clean_property_id = property_id.strip() if property_id and property_id.strip() else None
-
-    allow_samples = True
-
+    allow_samples = _sample_feedback_enabled()
     query = {"is_active": True, "is_approved": True}
     if not allow_samples:
         query["is_sample"] = {"$ne": True}
+    if clean_property_id:
+        prop = await db.properties().find_one(
+            {"id": clean_property_id},
+            {"_id": 0, "id": 1, "title": 1},
+        )
+        if not prop:
+            raise HTTPException(status_code=404, detail="Property not found")
+        property_title = prop.get("title") or ""
+    else:
+        property_title = ""
     items = await (
         db.get_db()["client_feedback"]
         .find(query, {"_id": 0})
@@ -582,67 +601,65 @@ async def public_feedback(limit: int = 3, property_id: Optional[str] = None):
     property_items = []
     general_items = []
     for item in items:
-        if item.get("is_sample") and not allow_samples:
-            continue
         if clean_property_id and item.get("property_id") == clean_property_id:
             property_items.append(item)
         elif not item.get("property_id"):
             general_items.append(item)
-        elif not clean_property_id:
-            general_items.append(item)
-
-    if not property_items and clean_property_id:
-        property_items = []
-        general_items = [item for item in items if not item.get("property_id")]
 
     candidates = []
     seen_clients = set()
     seen_messages = set()
-    if property_items:
-        random.shuffle(property_items)
-    if general_items:
-        random.shuffle(general_items)
-    for item in property_items + general_items:
-        client = str(item.get("client_name") or "").strip().lower()
-        message = str(item.get("message") or "").strip().lower()
-        if not client or not message or client in seen_clients or message in seen_messages:
-            continue
-        seen_clients.add(client)
-        seen_messages.add(message)
-        candidates.append({
-            "id": item.get("id"),
-            "client_name": item.get("client_name"),
-            "message": item.get("message"),
-            "rating": item.get("rating"),
-            "location": item.get("location") or "",
-            "property_id": item.get("property_id"),
-            "property_title": item.get("property_title") or "",
-            "feedback_date": item.get("feedback_date") or "",
-            "service_category": item.get("service_category") or "",
-            "is_sample": bool(item.get("is_sample")),
-        })
 
-    if len(candidates) < 3 and allow_samples:
-        property_title = ""
-        if clean_property_id:
-            prop = await db.properties().find_one(
-                {"id": clean_property_id},
-                {"_id": 0, "title": 1, "location": 1, "category": 1},
-            )
-            property_title = prop.get("title", "") if prop else ""
+    def append_unique(source):
+        for item in source:
+            client = str(item.get("client_name") or "").strip().lower()
+            message = str(item.get("message") or "").strip().lower()
+            if not client or not message or client in seen_clients or message in seen_messages:
+                continue
+            seen_clients.add(client)
+            seen_messages.add(message)
+            candidates.append({
+                "id": item.get("id"),
+                "client_name": item.get("client_name"),
+                "message": item.get("message"),
+                "rating": item.get("rating"),
+                "location": item.get("location") or "",
+                "property_id": item.get("property_id"),
+                "property_title": item.get("property_title") or "",
+                "feedback_date": item.get("feedback_date") or "",
+                "service_category": item.get("service_category") or "",
+                "is_sample": bool(item.get("is_sample")),
+            })
+
+    property_genuine = [item for item in property_items if not item.get("is_sample")]
+    general_genuine = [item for item in general_items if not item.get("is_sample")]
+    if property_genuine:
+        random.shuffle(property_genuine)
+    if general_genuine:
+        random.shuffle(general_genuine)
+    append_unique(property_genuine + general_genuine)
+
+    if allow_samples and clean_property_id and len(candidates) < 3:
+        property_samples = [item for item in property_items if item.get("is_sample")]
+        random.shuffle(property_samples)
+        append_unique(property_samples)
+
+    if allow_samples and clean_property_id and len(candidates) < 3:
         property_label = property_title or "your selected property"
         sample_templates = [
             ("Ananya R.", f"Finding a suitable option at {property_label} was easier with clear property details and helpful guidance throughout."),
             ("Rahul M.", f"The property visit was well coordinated, and the team helped clarify our questions about {property_label} and the area."),
             ("Priya S.", f"Our property search experience was convenient. We appreciated the clear communication and assistance for {property_label}."),
         ]
-        for name, message in sample_templates:
+        for index, (name, message) in enumerate(sample_templates):
             if len(candidates) >= 3:
                 break
             if name.lower() in seen_clients or message.lower() in seen_messages:
                 continue
+            seen_clients.add(name.lower())
+            seen_messages.add(message.lower())
             candidates.append({
-                "id": f"sample-{clean_property_id or 'general'}-{len(candidates)}",
+                "id": f"sample-{clean_property_id}-{index}",
                 "client_name": name,
                 "message": message,
                 "rating": 5,
@@ -656,8 +673,6 @@ async def public_feedback(limit: int = 3, property_id: Optional[str] = None):
 
     if len(candidates) < 3:
         return []
-    # Keep property-specific entries ahead of general entries; shuffle each
-    # source group independently above to rotate combinations safely.
     return candidates[:limit]
 
 
@@ -704,6 +719,8 @@ async def get_feedback(feedback_id: str, _: dict = Depends(admin_guard)):
 @router.post("/admin/feedback")
 async def create_feedback(payload: FeedbackIn, admin: dict = Depends(admin_guard)):
     doc = payload.model_dump()
+    if doc.get("is_sample") and not _sample_feedback_enabled():
+        raise HTTPException(status_code=403, detail="Sample feedback can only be created outside production")
     if doc.get("property_id"):
         prop = await db.properties().find_one(
             {"id": doc["property_id"]},
@@ -734,6 +751,8 @@ async def create_feedback(payload: FeedbackIn, admin: dict = Depends(admin_guard
 @router.put("/admin/feedback/{feedback_id}")
 async def update_feedback(feedback_id: str, payload: FeedbackIn, admin: dict = Depends(admin_guard)):
     updates = payload.model_dump()
+    if updates.get("is_sample") and not _sample_feedback_enabled():
+        raise HTTPException(status_code=403, detail="Sample feedback can only be managed outside production")
     if updates.get("property_id"):
         prop = await db.properties().find_one(
             {"id": updates["property_id"]},
@@ -776,6 +795,8 @@ async def set_feedback_status(feedback_id: str, body: FeedbackStatusUpdate, admi
 
 @router.post("/admin/feedback/generate-samples")
 async def generate_sample_feedback(payload: dict, admin: dict = Depends(admin_guard)):
+    if not _sample_feedback_enabled():
+        raise HTTPException(status_code=403, detail="Sample feedback can only be generated outside production")
     property_id = str(payload.get("property_id") or "").strip()
     prop = None
     if property_id:
@@ -827,6 +848,8 @@ async def generate_sample_feedback(payload: dict, admin: dict = Depends(admin_gu
 
 @router.post("/admin/feedback/generate-samples/all-properties")
 async def generate_sample_feedback_for_all_properties(admin: dict = Depends(admin_guard)):
+    if not _sample_feedback_enabled():
+        raise HTTPException(status_code=403, detail="Sample feedback can only be generated outside production")
     properties = await db.properties().find(
         {"status": "published"},
         {"_id": 0, "id": 1, "title": 1, "location": 1, "category": 1},

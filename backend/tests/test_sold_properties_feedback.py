@@ -431,8 +431,7 @@ def test_feedback_admin_public_rotation_and_security(monkeypatch):
         )
         assert deactivated.status_code == 200
     public_result = client.get("/api/feedback/public?limit=3").json()
-    assert len(public_result) == 3
-    assert feedback_id not in {item["id"] for item in public_result}
+    assert public_result == []
 
 
 def test_property_wise_feedback_priority_and_sample_visibility(monkeypatch):
@@ -488,14 +487,21 @@ def test_property_wise_feedback_priority_and_sample_visibility(monkeypatch):
     assert len({item["message"] for item in property_result}) == 3
     assert sum(item["property_id"] == "feedback-property" for item in property_result) == 2
 
-    monkeypatch.setenv("ENVIRONMENT", "development")
-    asyncio.run(db.get_db()["client_feedback"].delete_many({}))
-    none_result = client.get(
+    monkeypatch.setenv("VERCEL_ENV", "preview")
+    missing_property = client.get(
         "/api/feedback/public",
         params={"limit": 3, "property_id": "missing-property"},
+    )
+    assert missing_property.status_code == 404
+    asyncio.run(db.get_db()["client_feedback"].delete_many({}))
+    sample_result = client.get(
+        "/api/feedback/public",
+        params={"limit": 3, "property_id": "feedback-property"},
     ).json()
-    assert len(none_result) >= 3
-    assert all(item["is_sample"] for item in none_result)
+    assert len(sample_result) == 3
+    assert len({item["id"] for item in sample_result}) == 3
+    assert all(item["is_sample"] for item in sample_result)
+    assert all(item["property_id"] == "feedback-property" for item in sample_result)
 
     generated = client.post(
         "/api/admin/feedback/generate-samples",
@@ -506,8 +512,61 @@ def test_property_wise_feedback_priority_and_sample_visibility(monkeypatch):
     assert generated.json()["generated"] == 3
 
 
-def test_bulk_sample_feedback_for_published_properties():
+def test_sample_feedback_is_blocked_in_production(monkeypatch):
     _clean()
+    monkeypatch.delenv("VERCEL_ENV", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    async def insert_property():
+        await db.properties().insert_one({
+            "id": "production-property",
+            "title": "Production property",
+            "status": "published",
+        })
+        await db.get_db()["client_feedback"].insert_many([
+            {
+                "id": f"production-sample-{index}",
+                "property_id": "production-property",
+                "client_name": f"Sample Client {index}",
+                "message": f"Sample message {index}",
+                "is_sample": True,
+                "is_active": True,
+                "is_approved": True,
+            }
+            for index in range(3)
+        ])
+    asyncio.run(insert_property())
+
+    public = client.get(
+        "/api/feedback/public",
+        params={"limit": 3, "property_id": "production-property"},
+    )
+    assert public.status_code == 200
+    assert public.json() == []
+
+    headers = _headers()
+    sample_payload = {
+        "client_name": "New sample",
+        "message": "This is sample feedback",
+        "property_id": "production-property",
+        "is_sample": True,
+        "is_active": True,
+        "is_approved": True,
+    }
+    assert client.post("/api/admin/feedback", headers=headers, json=sample_payload).status_code == 403
+    assert client.post(
+        "/api/admin/feedback/generate-samples",
+        headers=headers,
+        json={"property_id": "production-property"},
+    ).status_code == 403
+    assert client.post(
+        "/api/admin/feedback/generate-samples/all-properties",
+        headers=headers,
+    ).status_code == 403
+
+
+def test_bulk_sample_feedback_for_published_properties(monkeypatch):
+    _clean()
+    monkeypatch.setenv("VERCEL_ENV", "preview")
     async def insert_properties():
         await db.properties().insert_many([
             {
