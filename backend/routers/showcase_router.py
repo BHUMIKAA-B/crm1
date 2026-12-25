@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import random
+import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -75,6 +76,10 @@ class FeedbackIn(BaseModel):
     rating: Optional[int] = Field(default=None, ge=1, le=5)
     location: str = Field(default="", max_length=200)
     service_category: str = Field(default="", max_length=120)
+    property_id: Optional[str] = Field(default=None, max_length=100)
+    property_title: str = Field(default="", max_length=180)
+    feedback_date: str = Field(default="", max_length=20)
+    is_sample: bool = False
     display_order: int = Field(default=0, ge=0, le=100000)
     is_active: bool = True
     is_approved: bool = False
@@ -91,6 +96,11 @@ class FeedbackIn(BaseModel):
     @classmethod
     def trim_optional_text(cls, value: str) -> str:
         return value.strip()
+
+    @field_validator("property_id")
+    @classmethod
+    def clean_property_id(cls, value: Optional[str]) -> Optional[str]:
+        return value.strip() if value and value.strip() else None
 
 
 class ActiveUpdate(BaseModel):
@@ -554,44 +564,161 @@ async def sold_property_video(file_id: str, range_header: Optional[str] = Header
 
 # Feedback
 @router.get("/feedback/public")
-async def public_feedback(limit: int = 3):
+async def public_feedback(limit: int = 3, property_id: Optional[str] = None):
     limit = max(3, min(limit, 10))
+    clean_property_id = property_id.strip() if property_id and property_id.strip() else None
+
+    environment = (
+        os.environ.get("ENVIRONMENT")
+        or os.environ.get("APP_ENV")
+        or os.environ.get("VERCEL_ENV")
+        or "development"
+    ).strip().lower()
+    allow_samples = environment not in {"production", "prod"}
+
+    query = {"is_active": True, "is_approved": True}
+    if not allow_samples:
+        query["is_sample"] = {"$ne": True}
     items = await (
         db.get_db()["client_feedback"]
-        .find(
-            {"is_active": True, "is_approved": True},
-            {
-                "_id": 0,
-                "id": 1,
-                "client_name": 1,
-                "message": 1,
-                "rating": 1,
-                "location": 1,
-                "service_category": 1,
-            },
-        )
+        .find(query, {"_id": 0})
         .sort([("display_order", 1), ("created_at", -1)])
-        .to_list(length=200)
+        .to_list(length=500)
     )
-    if len(items) < 3:
+
+    property_items = []
+    general_items = []
+    for item in items:
+        if item.get("is_sample") and not allow_samples:
+            continue
+        if clean_property_id and item.get("property_id") == clean_property_id:
+            property_items.append(item)
+        elif not item.get("property_id"):
+            general_items.append(item)
+
+    if not property_items and clean_property_id:
+        property_items = []
+        general_items = [item for item in items if not item.get("property_id")]
+
+    candidates = []
+    seen_clients = set()
+    seen_messages = set()
+    if property_items:
+        random.shuffle(property_items)
+    if general_items:
+        random.shuffle(general_items)
+    for item in property_items + general_items:
+        client = str(item.get("client_name") or "").strip().lower()
+        message = str(item.get("message") or "").strip().lower()
+        if not client or not message or client in seen_clients or message in seen_messages:
+            continue
+        seen_clients.add(client)
+        seen_messages.add(message)
+        candidates.append({
+            "id": item.get("id"),
+            "client_name": item.get("client_name"),
+            "message": item.get("message"),
+            "rating": item.get("rating"),
+            "location": item.get("location") or "",
+            "property_id": item.get("property_id"),
+            "property_title": item.get("property_title") or "",
+            "feedback_date": item.get("feedback_date") or "",
+            "service_category": item.get("service_category") or "",
+            "is_sample": bool(item.get("is_sample")),
+        })
+
+    if len(candidates) < 3 and allow_samples:
+        property_title = ""
+        if clean_property_id:
+            prop = await db.properties().find_one(
+                {"id": clean_property_id},
+                {"_id": 0, "title": 1, "location": 1, "category": 1},
+            )
+            property_title = prop.get("title", "") if prop else ""
+        property_label = property_title or "your selected property"
+        sample_templates = [
+            ("Ananya R.", f"Finding a suitable option at {property_label} was easier with clear property details and helpful guidance throughout."),
+            ("Rahul M.", f"The property visit was well coordinated, and the team helped clarify our questions about {property_label} and the area."),
+            ("Priya S.", f"Our property search experience was convenient. We appreciated the clear communication and assistance for {property_label}."),
+        ]
+        for name, message in sample_templates:
+            if len(candidates) >= 3:
+                break
+            if name.lower() in seen_clients or message.lower() in seen_messages:
+                continue
+            candidates.append({
+                "id": f"sample-{clean_property_id or 'general'}-{len(candidates)}",
+                "client_name": name,
+                "message": message,
+                "rating": 5,
+                "location": "",
+                "property_id": clean_property_id,
+                "property_title": property_title,
+                "feedback_date": "",
+                "service_category": "Property assistance",
+                "is_sample": True,
+            })
+
+    if len(candidates) < 3:
         return []
-    random.shuffle(items)
-    return items[:limit]
+    # Keep property-specific entries ahead of general entries; shuffle each
+    # source group independently above to rotate combinations safely.
+    return candidates[:limit]
 
 
 @router.get("/admin/feedback")
-async def list_feedback(_: dict = Depends(admin_guard)):
-    return await (
+async def list_feedback(
+    _: dict = Depends(admin_guard),
+    property_id: Optional[str] = None,
+    is_sample: Optional[bool] = None,
+    is_approved: Optional[bool] = None,
+    is_active: Optional[bool] = None,
+    search: Optional[str] = None,
+):
+    query = {}
+    if property_id:
+        query["property_id"] = property_id
+    if is_sample is not None:
+        query["is_sample"] = is_sample
+    if is_approved is not None:
+        query["is_approved"] = is_approved
+    if is_active is not None:
+        query["is_active"] = is_active
+    if search:
+        query["$or"] = [
+            {"client_name": {"$regex": search, "$options": "i"}},
+            {"property_title": {"$regex": search, "$options": "i"}},
+        ]
+    items = await (
         db.get_db()["client_feedback"]
-        .find({}, {"_id": 0})
+        .find(query, {"_id": 0})
         .sort([("display_order", 1), ("created_at", -1)])
         .to_list(length=1000)
     )
+    return items
+
+
+@router.get("/admin/feedback/{feedback_id}")
+async def get_feedback(feedback_id: str, _: dict = Depends(admin_guard)):
+    item = await db.get_db()["client_feedback"].find_one({"id": feedback_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Feedback not found")
+    return item
 
 
 @router.post("/admin/feedback")
 async def create_feedback(payload: FeedbackIn, admin: dict = Depends(admin_guard)):
     doc = payload.model_dump()
+    if doc.get("property_id"):
+        prop = await db.properties().find_one(
+            {"id": doc["property_id"]},
+            {"_id": 0, "title": 1, "location": 1, "status": 1},
+        )
+        if not prop:
+            raise HTTPException(status_code=400, detail="Associated property not found")
+        doc["property_title"] = prop.get("title") or doc.get("property_title", "")
+        if not doc.get("location"):
+            doc["location"] = _property_location(prop.get("location"))
     duplicate = await db.get_db()["client_feedback"].find_one({
         "client_name": doc["client_name"].strip(),
         "message": doc["message"].strip(),
@@ -612,6 +739,18 @@ async def create_feedback(payload: FeedbackIn, admin: dict = Depends(admin_guard
 @router.put("/admin/feedback/{feedback_id}")
 async def update_feedback(feedback_id: str, payload: FeedbackIn, admin: dict = Depends(admin_guard)):
     updates = payload.model_dump()
+    if updates.get("property_id"):
+        prop = await db.properties().find_one(
+            {"id": updates["property_id"]},
+            {"_id": 0, "title": 1, "location": 1, "status": 1},
+        )
+        if not prop:
+            raise HTTPException(status_code=400, detail="Associated property not found")
+        updates["property_title"] = prop.get("title") or updates.get("property_title", "")
+        if not updates.get("location"):
+            updates["location"] = _property_location(prop.get("location"))
+    else:
+        updates["property_title"] = ""
     duplicate = await db.get_db()["client_feedback"].find_one({
         "id": {"$ne": feedback_id},
         "client_name": updates["client_name"],
@@ -638,6 +777,66 @@ async def set_feedback_status(feedback_id: str, body: FeedbackStatusUpdate, admi
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Feedback not found")
     return {"ok": True}
+
+
+@router.post("/admin/feedback/generate-samples")
+async def generate_sample_feedback(payload: dict, admin: dict = Depends(admin_guard)):
+    environment = (
+        os.environ.get("ENVIRONMENT")
+        or os.environ.get("APP_ENV")
+        or os.environ.get("VERCEL_ENV")
+        or "development"
+    ).strip().lower()
+    if environment in {"production", "prod"}:
+        raise HTTPException(status_code=400, detail="Sample feedback cannot be generated in production")
+
+    property_id = str(payload.get("property_id") or "").strip()
+    prop = None
+    if property_id:
+        prop = await db.properties().find_one(
+            {"id": property_id},
+            {"_id": 0, "title": 1, "location": 1},
+        )
+        if not prop:
+            raise HTTPException(status_code=400, detail="Associated property not found")
+    property_title = prop.get("title", "") if prop else "VisitSarva property"
+    location = _property_location(prop.get("location")) if prop else ""
+    templates = [
+        ("Ananya R.", "Finding a suitable apartment was much easier with clear property details and helpful guidance throughout."),
+        ("Rahul M.", "The property visit was well coordinated, and the team helped clarify our questions about the location and facilities."),
+        ("Priya S.", "The overall property search experience was convenient. We appreciated the clear communication and assistance."),
+    ]
+    created = []
+    for index, (client_name, message) in enumerate(templates):
+        duplicate = await db.get_db()["client_feedback"].find_one({
+            "client_name": client_name,
+            "message": message,
+            "property_id": property_id or None,
+        })
+        if duplicate:
+            continue
+        doc = {
+            "id": new_id(),
+            "client_name": client_name,
+            "message": message,
+            "rating": 5 - (index % 2),
+            "location": location,
+            "property_id": property_id or None,
+            "property_title": property_title,
+            "service_category": "Property assistance",
+            "feedback_date": "",
+            "is_sample": True,
+            "is_approved": True,
+            "is_active": True,
+            "display_order": 1000 + index,
+            "created_by": admin["id"],
+            "created_at": now_iso(),
+            "updated_at": now_iso(),
+        }
+        await db.get_db()["client_feedback"].insert_one(doc)
+        doc.pop("_id", None)
+        created.append(doc)
+    return {"generated": len(created), "items": created}
 
 
 @router.delete("/admin/feedback/{feedback_id}")

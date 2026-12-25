@@ -62,7 +62,11 @@ export default function FeedbackPopup() {
       }
       waitingForModal = false;
       try {
-        const { data } = await api.get("/feedback/public?limit=10");
+        const propertyMatch = location.pathname.match(/^\/properties\/([^/]+)\/?$/);
+        const propertyId = propertyMatch?.[1] || undefined;
+        const { data } = await api.get("/feedback/public", {
+          params: { limit: 10, ...(propertyId ? { property_id: propertyId } : {}) },
+        });
         if (!active) return;
         if (!Array.isArray(data) || data.length < 3) {
           scheduleAttempt(60000);
@@ -165,6 +169,11 @@ export default function FeedbackPopup() {
             <article key={item.id} className="rounded-xl border border-vs-border bg-vs-surface p-5">
               <div className="text-vs-gold text-3xl leading-none" aria-hidden="true">“</div>
               <p className="text-sm leading-relaxed text-vs-text-primary mt-2 min-h-[72px]">{item.message}</p>
+              {item.is_sample && (
+                <div className="mt-3 inline-flex rounded-full border border-vs-gold/30 bg-vs-gold/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-vs-gold">
+                  Sample Feedback
+                </div>
+              )}
               {item.rating && (
                 <div className="flex items-center gap-1 mt-4" aria-label={`${item.rating} out of 5 stars`}>
                   {[1, 2, 3, 4, 5].map((star) => (
@@ -174,8 +183,8 @@ export default function FeedbackPopup() {
               )}
               <div className="mt-4 pt-3 border-t border-vs-border">
                 <div className="font-semibold text-sm text-vs-text-primary">{item.client_name}</div>
-                {(item.location || item.service_category) && (
-                  <div className="text-xs text-vs-text-secondary mt-0.5">{[item.location, item.service_category].filter(Boolean).join(" · ")}</div>
+                {(item.property_title || item.location || item.service_category) && (
+                  <div className="text-xs text-vs-text-secondary mt-0.5">{[item.property_title, item.location, item.service_category].filter(Boolean).join(" · ")}</div>
                 )}
               </div>
             </article>

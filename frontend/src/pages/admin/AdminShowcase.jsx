@@ -10,14 +10,19 @@ const EMPTY_PROPERTY = {
 };
 const EMPTY_FEEDBACK = {
   client_name: "", message: "", rating: 5, location: "",
-  service_category: "", display_order: 0, is_active: true, is_approved: false,
+  service_category: "", property_id: "", property_title: "", feedback_date: "",
+  is_sample: false, display_order: 0, is_active: true, is_approved: false,
 };
 
 export default function AdminShowcase() {
   const [tab, setTab] = useState("sold");
   const [properties, setProperties] = useState([]);
   const [existingSoldProperties, setExistingSoldProperties] = useState([]);
+  const [propertyOptions, setPropertyOptions] = useState([]);
   const [feedback, setFeedback] = useState([]);
+  const [feedbackFilters, setFeedbackFilters] = useState({
+    property_id: "", is_sample: "", is_approved: "", is_active: "", search: "",
+  });
   const [loading, setLoading] = useState(true);
   const [editingProperty, setEditingProperty] = useState(null);
   const [editingFeedback, setEditingFeedback] = useState(null);
@@ -25,16 +30,18 @@ export default function AdminShowcase() {
   const load = async () => {
     setLoading(true);
     try {
-      const [propertyRes, feedbackRes, existingRes] = await Promise.all([
+      const [propertyRes, feedbackRes, existingRes, allPropertyRes] = await Promise.all([
         api.get("/admin/sold-properties"),
         api.get("/admin/feedback"),
         api.get("/admin/properties", { params: { status: "sold" } }),
+        api.get("/admin/properties"),
       ]);
       setProperties(propertyRes.data || []);
       setFeedback(feedbackRes.data || []);
       setExistingSoldProperties((existingRes.data || []).filter(
         (property) => property.status === "sold" && property.is_active !== false
       ));
+      setPropertyOptions(allPropertyRes.data || []);
     } catch (error) {
       toast.error(error?.response?.data?.detail || "Could not load showcase records");
     } finally {
@@ -237,6 +244,49 @@ export default function AdminShowcase() {
     }
   };
 
+  const selectFeedbackProperty = (propertyId) => {
+    const property = propertyOptions.find((item) => item.id === propertyId);
+    if (!property) {
+      setEditingFeedback((current) => ({ ...current, property_id: "", property_title: "" }));
+      return;
+    }
+    const location = property.location || {};
+    setEditingFeedback((current) => ({
+      ...current,
+      property_id: property.id,
+      property_title: property.title || "",
+      location: typeof location === "string"
+        ? location
+        : [location.address, location.city, location.state].filter(Boolean).join(", "),
+    }));
+  };
+
+  const generateSamples = async () => {
+    try {
+      const propertyId = feedbackFilters.property_id || undefined;
+      const { data } = await api.post("/admin/feedback/generate-samples", { property_id: propertyId });
+      toast.success(`${data.generated} sample feedback record${data.generated === 1 ? "" : "s"} generated`);
+      await load();
+    } catch (error) {
+      toast.error(error?.response?.data?.detail || "Could not generate sample feedback");
+    }
+  };
+
+  const normalizedSearch = feedbackFilters.search.trim().toLowerCase();
+  const filteredFeedback = feedback.filter((record) => {
+    if (feedbackFilters.property_id && record.property_id !== feedbackFilters.property_id) return false;
+    if (feedbackFilters.is_sample !== "" && Boolean(record.is_sample) !== (feedbackFilters.is_sample === "true")) return false;
+    if (feedbackFilters.is_approved !== "" && Boolean(record.is_approved) !== (feedbackFilters.is_approved === "true")) return false;
+    if (feedbackFilters.is_active !== "" && Boolean(record.is_active) !== (feedbackFilters.is_active === "true")) return false;
+    if (normalizedSearch) {
+      const searchable = `${record.client_name || ""} ${record.property_title || ""} ${record.location || ""}`.toLowerCase();
+      if (!searchable.includes(normalizedSearch)) return false;
+    }
+    return true;
+  });
+  const approvedGenuineCount = feedback.filter((record) => record.is_approved && record.is_active && !record.is_sample).length;
+  const sampleCount = feedback.filter((record) => record.is_sample).length;
+
   if (loading) return <div className="py-16 flex justify-center"><Loader2 className="animate-spin text-vs-gold" /></div>;
 
   if (editingProperty) {
@@ -300,16 +350,24 @@ export default function AdminShowcase() {
         </div>
         <div className="grid lg:grid-cols-2 gap-4">
           <input className="input-field" placeholder="Client name *" value={editingFeedback.client_name} onChange={(e) => setEditingFeedback({ ...editingFeedback, client_name: e.target.value })} />
+          <select className="input-field" value={editingFeedback.property_id || ""} onChange={(e) => selectFeedbackProperty(e.target.value)}>
+            <option value="">General feedback / no associated property</option>
+            {propertyOptions.map((property) => (
+              <option key={property.id} value={property.id}>{property.title} — {[property.location?.city, property.location?.state].filter(Boolean).join(", ")}</option>
+            ))}
+          </select>
           <input className="input-field" placeholder="Location (optional)" value={editingFeedback.location} onChange={(e) => setEditingFeedback({ ...editingFeedback, location: e.target.value })} />
           <input className="input-field" placeholder="Service category (optional)" value={editingFeedback.service_category} onChange={(e) => setEditingFeedback({ ...editingFeedback, service_category: e.target.value })} />
           <select className="input-field" value={editingFeedback.rating || ""} onChange={(e) => setEditingFeedback({ ...editingFeedback, rating: e.target.value ? Number(e.target.value) : null })}>
             <option value="">No rating</option>{[1, 2, 3, 4, 5].map((rating) => <option key={rating} value={rating}>{rating} stars</option>)}
           </select>
+          <input type="date" className="input-field" value={editingFeedback.feedback_date || ""} onChange={(e) => setEditingFeedback({ ...editingFeedback, feedback_date: e.target.value })} />
           <textarea className="input-field lg:col-span-2 min-h-28" placeholder="Feedback message *" value={editingFeedback.message} onChange={(e) => setEditingFeedback({ ...editingFeedback, message: e.target.value })} />
           <input type="number" className="input-field" placeholder="Display priority / order" value={editingFeedback.display_order} onChange={(e) => setEditingFeedback({ ...editingFeedback, display_order: Number(e.target.value) })} />
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center gap-5">
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editingFeedback.is_active} onChange={(e) => setEditingFeedback({ ...editingFeedback, is_active: e.target.checked })} /> Active</label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editingFeedback.is_approved} onChange={(e) => setEditingFeedback({ ...editingFeedback, is_approved: e.target.checked })} /> Approved</label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(editingFeedback.is_sample)} onChange={(e) => setEditingFeedback({ ...editingFeedback, is_sample: e.target.checked })} /> Sample feedback</label>
           </div>
           <div className="lg:col-span-2 flex gap-3"><button className="btn-primary" onClick={saveFeedback}>Save Changes</button><button className="btn-outline" onClick={() => setEditingFeedback(null)}>Cancel</button></div>
         </div>
@@ -333,6 +391,33 @@ export default function AdminShowcase() {
         <button className={`px-4 py-2 rounded-lg text-sm ${tab === "feedback" ? "bg-vs-gold text-slate-950" : "border border-vs-border"}`} onClick={() => setTab("feedback")}>Client Feedback</button>
       </div>
 
+      {tab === "feedback" && (
+        <div className="mb-5 space-y-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="card p-3"><div className="text-xs text-vs-text-secondary">Total feedback</div><div className="text-xl font-semibold">{feedback.length}</div></div>
+            <div className="card p-3"><div className="text-xs text-vs-text-secondary">Approved genuine</div><div className="text-xl font-semibold">{approvedGenuineCount}</div></div>
+            <div className="card p-3"><div className="text-xs text-vs-text-secondary">Sample feedback</div><div className="text-xl font-semibold">{sampleCount}</div></div>
+            <button type="button" className="btn-outline justify-center" onClick={generateSamples}>Generate Sample Feedback</button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <input className="input-field" placeholder="Search client or property" value={feedbackFilters.search} onChange={(e) => setFeedbackFilters({ ...feedbackFilters, search: e.target.value })} />
+            <select className="input-field" value={feedbackFilters.property_id} onChange={(e) => setFeedbackFilters({ ...feedbackFilters, property_id: e.target.value })}>
+              <option value="">All properties</option>
+              {propertyOptions.map((property) => <option key={property.id} value={property.id}>{property.title}</option>)}
+            </select>
+            <select className="input-field" value={feedbackFilters.is_sample} onChange={(e) => setFeedbackFilters({ ...feedbackFilters, is_sample: e.target.value })}>
+              <option value="">Genuine & sample</option><option value="false">Genuine</option><option value="true">Sample</option>
+            </select>
+            <select className="input-field" value={feedbackFilters.is_approved} onChange={(e) => setFeedbackFilters({ ...feedbackFilters, is_approved: e.target.value })}>
+              <option value="">All approval states</option><option value="true">Approved</option><option value="false">Unapproved</option>
+            </select>
+            <select className="input-field" value={feedbackFilters.is_active} onChange={(e) => setFeedbackFilters({ ...feedbackFilters, is_active: e.target.value })}>
+              <option value="">All active states</option><option value="true">Active</option><option value="false">Inactive</option>
+            </select>
+          </div>
+        </div>
+      )}
+
       {tab === "sold" ? (
         <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
           {properties.map((property) => (
@@ -352,12 +437,18 @@ export default function AdminShowcase() {
         </div>
       ) : (
         <div className="space-y-3">
-          {feedback.map((record) => (
+          {filteredFeedback.map((record) => (
             <article key={record.id} className="card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2"><h2 className="font-semibold">{record.client_name}</h2>{record.rating && <span className="text-xs text-vs-gold flex items-center gap-1"><Star size={12} className="fill-vs-gold" /> {record.rating}</span>}</div>
                 <p className="text-sm text-vs-text-secondary mt-1 line-clamp-2">{record.message}</p>
-                <div className="text-xs mt-2 text-vs-text-muted">{record.is_active ? "Active" : "Inactive"} · {record.is_approved ? "Approved" : "Unapproved"} · Order {record.display_order}</div>
+                <div className="text-xs mt-2 text-vs-text-muted">
+                  {[record.property_title, record.location, record.feedback_date].filter(Boolean).join(" · ") || "General feedback"}
+                  {" · "}{record.is_sample ? "Sample" : "Genuine"}
+                  {" · "}{record.is_active ? "Active" : "Inactive"}
+                  {" · "}{record.is_approved ? "Approved" : "Unapproved"}
+                  {" · Order "}{record.display_order}
+                </div>
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 <button title="Edit" onClick={() => setEditingFeedback({ ...record })} className="p-2 text-vs-gold"><Pencil size={15} /></button>

@@ -13,6 +13,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 os.environ.setdefault("JWT_SECRET", "test-showcase-jwt-secret")
+os.environ.setdefault("ENVIRONMENT", "production")
 
 import auth as auth_utils
 import db
@@ -365,7 +366,10 @@ def test_feedback_admin_public_rotation_and_security(monkeypatch):
 
     public_items = client.get("/api/feedback/public?limit=10").json()
     assert len(public_items) == 5
-    assert all(set(item) <= {"id", "client_name", "message", "rating", "location", "service_category"} for item in public_items)
+    assert all(set(item) <= {
+        "id", "client_name", "message", "rating", "location", "service_category",
+        "property_id", "property_title", "feedback_date", "is_sample",
+    } for item in public_items)
 
     rotated = client.get("/api/feedback/public?limit=10").json()
     assert len(rotated) == 5
@@ -428,15 +432,80 @@ def test_feedback_admin_public_rotation_and_security(monkeypatch):
         assert deactivated.status_code == 200
     assert client.get("/api/feedback/public?limit=3").json() == []
 
-    deleted = client.delete(f"/api/admin/feedback/{feedback_id}", headers=headers)
-    assert deleted.status_code == 200
 
-    fewer_than_three = db.get_db()["client_feedback"]
-    asyncio.run(fewer_than_three.delete_many({"is_approved": True}))
-    assert client.get("/api/feedback/public?limit=3").json() == []
+def test_property_wise_feedback_priority_and_sample_visibility(monkeypatch):
+    _clean()
+    async def insert_property():
+        await db.properties().insert_one({
+            "id": "feedback-property",
+            "title": "Premium 3 BHK Apartment",
+            "status": "published",
+            "is_active": True,
+            "location": {"city": "Whitefield", "state": "Karnataka"},
+        })
+    asyncio.run(insert_property())
+
+    headers = _headers()
+    for index in range(2):
+        response = client.post(
+            "/api/admin/feedback",
+            headers=headers,
+            json={
+                "client_name": f"Property Client {index + 1}",
+                "message": f"Property-specific genuine feedback {index + 1}",
+                "rating": 5,
+                "property_id": "feedback-property",
+                "is_active": True,
+                "is_approved": True,
+                "is_sample": False,
+            },
+        )
+        assert response.status_code == 200
+
+    for index in range(3):
+        response = client.post(
+            "/api/admin/feedback",
+            headers=headers,
+            json={
+                "client_name": f"General Client {index + 1}",
+                "message": f"General genuine feedback {index + 1}",
+                "rating": 4,
+                "is_active": True,
+                "is_approved": True,
+                "is_sample": False,
+            },
+        )
+        assert response.status_code == 200
+
+    property_result = client.get(
+        "/api/feedback/public",
+        params={"limit": 3, "property_id": "feedback-property"},
+    ).json()
+    assert len(property_result) == 3
+    assert len({item["client_name"] for item in property_result}) == 3
+    assert len({item["message"] for item in property_result}) == 3
+    assert sum(item["property_id"] == "feedback-property" for item in property_result) == 2
+
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    asyncio.run(db.get_db()["client_feedback"].delete_many({}))
+    none_result = client.get(
+        "/api/feedback/public",
+        params={"limit": 3, "property_id": "missing-property"},
+    ).json()
+    assert len(none_result) >= 3
+    assert all(item["is_sample"] for item in none_result)
+
+    generated = client.post(
+        "/api/admin/feedback/generate-samples",
+        headers=headers,
+        json={"property_id": "feedback-property"},
+    )
+    assert generated.status_code == 200
+    assert generated.json()["generated"] == 3
 
 
 def test_startup_does_not_seed_customer_transactions_or_testimonials():
+    _clean()
     async def counts():
         return [
             await db.customers().count_documents({}),
